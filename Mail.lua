@@ -50,6 +50,7 @@ end
 function Mail:Start()
   if self.running then return end
   self.running, self.gold, self.items, self.steps, self.tries = true, 0, 0, 0, {}
+  self.last = nil
   self.startMoney = GetMoney() -- el oro recogido se cuenta por lo que entra de verdad
   ns.Print(L["Recogiendo el correo de la casa de subastas..."])
   self:Step()
@@ -66,38 +67,61 @@ function Mail:Stop(finished)
   if ns.Wealth then ns.Wealth:Update() end
 end
 
+-- Identifica una carta por su contenido (las ventas iguales comparten firma: se distinguen por cuántas hay)
+local function Read(i)
+  local _, _, sender, subject, money, cod, _, itemCount = GetInboxHeaderInfo(i)
+  money, cod, itemCount = money or 0, cod or 0, itemCount or 0
+  return tostring(sender) .. "|" .. tostring(subject) .. "|" .. money .. "|" .. itemCount, subject, money, cod, itemCount
+end
+
+local function CountSig(sig)
+  local n = 0
+  for i = 1, (GetInboxNumItems()) do if Read(i) == sig then n = n + 1 end end
+  return n
+end
+
+-- ¿Salió bien la última recogida? Si quedan menos cartas como esa, sí; si no, cuenta como intento fallido
+function Mail:CheckLast()
+  local last = self.last
+  if not last then return end
+  self.last = nil
+  if CountSig(last.sig) < last.n then
+    self.tries[last.sig] = nil
+    self.items = self.items + last.items
+  else
+    self.tries[last.sig] = (self.tries[last.sig] or 0) + 1
+  end
+end
+
 function Mail:Step()
   if not self.running then return end
   if not (MailFrame and MailFrame:IsShown()) then return self:Stop(false) end
+  self:CheckLast()
   self.steps = self.steps + 1
   if self.steps > MAX_STEPS then return self:Stop(true) end
   ns.Ledger:ReadInvoices() -- apuntar las ventas ANTES de recoger el oro
   self.gold = math.max(0, GetMoney() - (self.startMoney or GetMoney()))
   if self.button then self.button:SetText(string.format(L["Recogiendo... %s"], ns.Money(self.gold))) end
+  local full = false
   for i = GetInboxNumItems(), 1, -1 do
-    local _, _, sender, subject, money, cod, _, itemCount = GetInboxHeaderInfo(i)
-    money, cod, itemCount = money or 0, cod or 0, itemCount or 0
-    if cod == 0 and (money > 0 or itemCount > 0) and self:IsAuctionMail(i, subject) then
-      -- si un correo no se deja recoger (tope de oro, objeto único...), se salta a los 3 intentos
-      local sig = tostring(sender) .. "|" .. tostring(subject) .. "|" .. money .. "|" .. itemCount
-      self.tries[sig] = (self.tries[sig] or 0) + 1
-      if self.tries[sig] <= 3 then
-        if money > 0 then
-          TakeInboxMoney(i)
-          C_Timer.After(0.5, function() Mail:Step() end)
-          return
-        end
-        if FreeSlots() == 0 then
-          ns.Print(L["Bolsas llenas: haz hueco y vuelve a pulsar el botón."])
-          return self:Stop(true)
-        end
-        if self.tries[sig] == 1 then self.items = self.items + itemCount end
+    local sig, subject, money, cod, itemCount = Read(i)
+    -- si un correo no se deja recoger (tope de oro, objeto único...), se salta a los 3 intentos
+    if cod == 0 and (money > 0 or itemCount > 0) and (self.tries[sig] or 0) < 3 and self:IsAuctionMail(i, subject) then
+      if money > 0 then
+        self.last = { sig = sig, n = CountSig(sig), items = 0 }
+        TakeInboxMoney(i)
+        C_Timer.After(0.5, function() Mail:Step() end)
+        return
+      elseif FreeSlots() > 0 then
+        self.last = { sig = sig, n = CountSig(sig), items = itemCount }
         AutoLootMailItem(i)
         C_Timer.After(0.7, function() Mail:Step() end)
         return
       end
+      full = true -- sin hueco para objetos: se sigue con las cartas de oro
     end
   end
+  if full then ns.Print(L["Bolsas llenas: haz hueco y vuelve a pulsar el botón."]) end
   self:Stop(true)
 end
 

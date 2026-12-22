@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.1 (2026-12-22)
+
+- **Profits**: fixed an error when reading purchase invoices from the mailbox. It could leave the sales behind them
+  unrecorded, and purchases made from Blizzard's window didn't update your costs.
+- **Profits**: selling the same item at the same price several times within a few hours now counts every sale once
+  the earlier mail has been collected.
+- **Collect auctions** button: it no longer stops after 3 identical mails, counts the items it really collected, and
+  with full bags it still collects the gold.
+- Fixed the errors in "exclude purchases", in the "Sold!" alert and in the clean-up of old ledger data.
+
 ## 1.0.0 (2026-12-22)
 
 **First public release.** DealScout was developed privately as Choyos; if you used it, copy
