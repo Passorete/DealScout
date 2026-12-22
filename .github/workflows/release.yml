@@ -1,5 +1,7 @@
-# Publica en CurseForge (y crea la release de GitHub) al subir una etiqueta anotada, por ejemplo:
-#   git tag -a v3.0.1 -m "DealScout 3.0.1" && git push origin v3.0.1
+# Publica DealScout en CurseForge y crea la release de GitHub. Dos formas de lanzarlo:
+#  1. Desde la web, sin git: pestaña Actions > Release > "Run workflow". Crea la etiqueta anotada
+#     v<versión del .toc> en main y empaqueta en la misma ejecución.
+#  2. Con git: git tag -a v1.0.0 -m "DealScout 1.0.0" && git push origin v1.0.0
 # DealScout_Camelot.toc hace falta: el empaquetador reconoce _Camelot (Forever) pero no _Forever.
 # Necesita el secreto CF_API_KEY en Settings > Secrets and variables > Actions del repositorio,
 # y la línea "## X-Curse-Project-ID: <id>" en los .toc.
@@ -9,6 +11,7 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 jobs:
   release:
@@ -22,4 +25,38 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Comprobar el token de CurseForge
+        if: env.CF_API_KEY == ''
+        run: |
+          echo "::error::Falta el secreto CF_API_KEY (Settings > Secrets and variables > Actions)."
+          exit 1
+
+      # Lanzamiento manual: la etiqueta sale del "## Version:" de DealScout.toc. Se crea aquí mismo
+      # porque una etiqueta subida con GITHUB_TOKEN no lanza otra ejecución de esta acción.
+      - name: Crear la etiqueta de la versión
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "::error::Lánzalo desde la rama main."; exit 1
+          fi
+          VERSION=$(sed -n 's/^## Version: *\([0-9][0-9.]*\).*/\1/p' DealScout.toc | head -n 1)
+          if [ -z "$VERSION" ]; then
+            echo "::error::No encuentro '## Version:' en DealScout.toc."; exit 1
+          fi
+          for t in DealScout_Forever.toc DealScout_Camelot.toc; do
+            if ! grep -q "^## Version: *${VERSION}\b" "$t"; then
+              echo "::error::$t no tiene la versión ${VERSION}."; exit 1
+            fi
+          done
+          TAG="v${VERSION}"
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "::error::La etiqueta ${TAG} ya existe: sube la versión en los .toc antes de publicar otra vez."; exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${TAG}" -m "DealScout ${VERSION}"
+          git push origin "${TAG}"
+          echo "Etiqueta ${TAG} creada en $(git rev-parse --short HEAD)."
+
       - uses: BigWigsMods/packager@v2

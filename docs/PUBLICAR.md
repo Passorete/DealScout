@@ -13,13 +13,16 @@
 5. **Token de CurseForge:** en https://www.curseforge.com/account/api-tokens crea un token. En el
    repositorio de GitHub, ve a Settings > Secrets and variables > Actions > New repository secret, nombre
    `CF_API_KEY`, y pega el token.
-6. **Permisos de la acción:** en Settings > Actions > General > Workflow permissions, marca "Read and write".
 
 ## Cada versión
 
 1. Sube la versión en los 3 .toc y añade su entrada al principio de `CHANGELOG.md`.
 2. Haz commit y push.
-3. Crea una **etiqueta anotada** y súbela:
+3. Publica. **Desde la web (sin git):** en la pestaña Actions del repositorio elige "Release" a la izquierda,
+   pulsa "Run workflow", deja la rama `main` y pulsa el botón verde. La acción crea la etiqueta `v<versión>`
+   con la versión de los .toc. Si esa etiqueta ya existe, se para sin subir nada.
+
+   **Con git**, crea una etiqueta anotada y súbela:
 
    ```
    git tag -a v1.0.0 -m "DealScout 1.0.0"
