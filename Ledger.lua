@@ -11,9 +11,11 @@ local Ledger = ns.Module("Ledger")
 
 local LEDGER_VERSION = 2
 local MATCH_WINDOW = 6 * 3600 -- margen para reconocer una factura ya apuntada
+local GONE_WINDOW = 600 -- lo mismo si su carta ya se había recogido
 
-local function L() return ns.realm.ledger end
-local function Bump() local l = L() l.rev = (l.rev or 0) + 1 end
+-- (no llamarla L: taparía la tabla de textos)
+local function Book() return ns.realm.ledger end
+local function Bump() local l = Book() l.rev = (l.rev or 0) + 1 end
 
 ------------------------------------------------------------------------
 -- Nombre -> objeto (las facturas solo traen el nombre)
@@ -41,7 +43,7 @@ Ledger.ItemIDByName = ItemIDByName
 -- Apuntes
 ------------------------------------------------------------------------
 function Ledger:AddBuy(deal, qty, total)
-  table.insert(L().buys, {
+  table.insert(Book().buys, {
     t = time(), key = deal.key, itemID = deal.itemID,
     name = ns.ItemName(deal.itemID, deal.name), qty = qty, total = total,
     char = UnitName("player"), via = "choyos",
@@ -53,7 +55,7 @@ function Ledger:AddBuy(deal, qty, total)
 end
 
 function Ledger:AddPost(it, qty, unit, deposit, duration, pv)
-  local posts = L().posts
+  local posts = Book().posts
   local rec = { t = time(), key = it.key, name = it.name, qty = qty, unit = unit, dep = deposit, dur = duration, pv = pv }
   table.insert(posts, rec)
   while #posts > 2000 do table.remove(posts, 1) end
@@ -63,7 +65,7 @@ end
 -- Quita una publicación que el juego acabó rechazando
 function Ledger:RemovePost(rec)
   if not rec then return end
-  local posts = L().posts
+  local posts = Book().posts
   for i = #posts, math.max(1, #posts - 50), -1 do
     if posts[i] == rec then table.remove(posts, i) return true end
   end
@@ -71,7 +73,7 @@ end
 
 -- Depósito que pagaste por una subasta tuya (la publicación más reciente de ese objeto y precio)
 function Ledger:PostDeposit(key, unit, qty)
-  local posts = L().posts
+  local posts = Book().posts
   for i = #posts, math.max(1, #posts - 300), -1 do
     local p = posts[i]
     if p.key == key and p.unit == unit and p.dep and time() - (p.t or 0) < 3 * 86400 then
@@ -91,13 +93,28 @@ local function Sig(kind, name, amount, count)
 end
 
 -- ¿Ya está apuntada? Cada apunte solo puede "reconocer" una factura por lectura (así, 5 ventas
--- iguales son 5 ventas, pero leer el buzón dos veces no las duplica)
+-- iguales son 5 ventas, pero leer el buzón dos veces no las duplica). Se elige el apunte más cercano en el tiempo.
+-- Un apunte cuya carta ya no estaba en el buzón (e.gone, ya recogida) solo reconoce una carta de la misma hora:
+-- si llegó bastante después, es otra venta igual (vender lo mismo al mismo precio varias veces al día es normal).
 local function Claim(list, sig, when, claimed, sigOf)
+  local best, bestD
   for _, e in ipairs(list) do
-    if not claimed[e] and (e.sig or sigOf(e)) == sig and math.abs((e.t or 0) - when) < MATCH_WINDOW then
-      claimed[e] = true
-      return e
+    if not claimed[e] and (e.sig or sigOf(e)) == sig then
+      local d = math.abs((e.t or 0) - when)
+      if d < (e.gone and GONE_WINDOW or MATCH_WINDOW) and (not best or d < bestD) then best, bestD = e, d end
     end
+  end
+  if best then
+    claimed[best] = true
+    best.gone = nil
+  end
+  return best
+end
+
+-- Apuntes recientes cuya carta ya no está en el buzón (solo si el buzón enseña todas las cartas)
+local function MarkGone(list, claimed, now)
+  for _, e in ipairs(list) do
+    if e.sig and not claimed[e] and now - (e.t or 0) < 2 * MATCH_WINDOW then e.gone = true end
   end
 end
 
@@ -105,7 +122,7 @@ local function SaleSig(e) return Sig("s", e.name, e.gross, e.qty) end
 local function BuySig(e) return e.inv and Sig("b", e.name, e.total, e.qty) or "" end
 
 local function ReadInvoices()
-  local l = L()
+  local l = Book()
   local now = time()
   local claimedS, claimedB = {}, {}
   local changed = false
@@ -156,7 +173,11 @@ local function ReadInvoices()
     end
   end
   -- Hasta cuándo están apuntadas todas las ventas (solo si el buzón muestra todas las cartas)
-  if not total or total <= shown then l.mailT = now end
+  if not total or total <= shown then
+    l.mailT = now
+    MarkGone(l.sales, claimedS, now)
+    MarkGone(l.buys, claimedB, now)
+  end
   if changed then Bump() end
   ns.UI:RefreshLedger()
 end
@@ -168,7 +189,7 @@ end
 ------------------------------------------------------------------------
 Ledger.CAL_BANDS = { 0.35, 0.70 }
 function Ledger:Calibration(now)
-  local l = L()
+  local l = Book()
   local mailT = l.mailT
   if not mailT then return nil end
   now = now or time()
@@ -222,7 +243,7 @@ end
 -- STOCK: lotes que te quedan y su coste (FIFO)
 ------------------------------------------------------------------------
 function Ledger:Holdings()
-  local l = L()
+  local l = Book()
   local sig = #l.buys .. ":" .. #l.sales .. ":" .. (l.rev or 0)
   if self.hold and self.holdSig == sig then return self.hold end
   local lots, nameKey = {}, {}
@@ -277,7 +298,7 @@ end
 -- Coste medio de todo lo comprado (histórico)
 function Ledger:AvgCost(key)
   local q, c = 0, 0
-  for _, b in ipairs(L().buys) do
+  for _, b in ipairs(Book().buys) do
     if Valid(b) and b.key == key then q = q + b.qty; c = c + b.total end
   end
   if q > 0 then return c / q end
@@ -298,7 +319,7 @@ function Ledger:Summary()
     end
     return r
   end
-  for _, b in ipairs(L().buys) do
+  for _, b in ipairs(Book().buys) do
     local r = row(b.name or "?")
     r.itemID = r.itemID or b.itemID
     r.key = r.key or b.key
@@ -309,7 +330,7 @@ function Ledger:Summary()
       r.bad = r.bad + 1
     end
   end
-  for _, s in ipairs(L().sales) do
+  for _, s in ipairs(Book().sales) do
     local r = row(s.name or "?")
     r.sq = r.sq + (s.qty or 1); r.earned = r.earned + s.net
     earned = earned + s.net
@@ -331,7 +352,7 @@ end
 
 -- Resultado real de cada objeto comprado: "gana", "pierde", "atascado" o "pendiente"
 function Ledger:Results()
-  local l = L()
+  local l = Book()
   local sig = #l.buys .. ":" .. #l.sales .. ":" .. (l.rev or 0)
   if self.cache and self.cacheSig == sig then return self.cache end
   local byKey, nameKey = {}, {}
@@ -375,7 +396,7 @@ end
 -- Excluir / volver a incluir las compras de un objeto (si el registro está mal)
 function Ledger:ToggleExclude(name)
   local any, exclude = false, nil
-  for _, b in ipairs(L().buys) do
+  for _, b in ipairs(Book().buys) do
     if b.name == name then
       if exclude == nil then exclude = not b.bad end
       b.bad = exclude and "tú" or nil
@@ -390,7 +411,7 @@ function Ledger:ToggleExclude(name)
 end
 
 function Ledger:Reset()
-  local l = L()
+  local l = Book()
   wipe(l.buys); wipe(l.sales); wipe(l.posts)
   Bump()
   ns.UI:RefreshLedger()
