@@ -22,8 +22,8 @@
 3. Crea una **etiqueta anotada** y súbela:
 
    ```
-   git tag -a v3.0.2 -m "DealScout 3.0.2"
-   git push origin v3.0.2
+   git tag -a v3.0.3 -m "DealScout 3.0.3"
+   git push origin v3.0.3
    ```
 
 4. La acción "Release" empaqueta el addon (sin `docs/` ni `tools/`), lo sube a CurseForge para Retail y

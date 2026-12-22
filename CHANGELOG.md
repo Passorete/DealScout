@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.3 (2026-12-22)
+
+- First public release on CurseForge and GitHub (https://github.com/Passorete/DealScout).
+
 ## 3.0.2 (2026-12-22)
 
 - DealScout is now free software under the **GNU General Public License v3** (GPL-3.0-or-later). See `LICENSE`.

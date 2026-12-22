@@ -48,9 +48,10 @@ Every purchase, posting and cancellation is **one click of yours**. DealScout ne
 - **Item card:** price history, sales per day, trend, current competition and optimal price for any item.
 - **Price sharing (optional):** share scans with your guild and other DealScout users on your realm, so your
   prices stay fresh even when you don't scan. Your own data always wins and fake prices are filtered out.
+  It is on by default and you can turn it off in Settings.
 - **WoW Forever:** separate prices for each faction Auction House and the neutral one (15% cut), random-suffix
   items priced separately, and classic profession windows.
-- **Export** your data to JSON in game, or to JSON/SQLite with the included script (on GitHub).
+- **Export** your data to JSON in game, or to JSON/SQLite with the included script ([on GitHub](https://github.com/Passorete/DealScout/tree/main/tools)).
 
 ## Getting started
 
@@ -71,11 +72,11 @@ DealScout was called Choyos up to version 1.18. Copy `SavedVariables/Choyos.lua`
 
 ## License
 
-DealScout is free software under the GNU GPL v3 (or later). The source code is on GitHub.
+DealScout is free software under the GNU GPL v3 (or later). The source code is on [GitHub](https://github.com/Passorete/DealScout).
 
 ## Feedback
 
-Bugs and ideas: GitHub issues (link to the repository). If something fails, `/dealscout report` gives you a
+Bugs and ideas: [GitHub issues](https://github.com/Passorete/DealScout/issues). If something fails, `/dealscout report` gives you a
 text to copy and paste into the issue.
 
 ---
