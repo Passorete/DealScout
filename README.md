@@ -92,7 +92,7 @@ would be botting. Gear is grouped by item, so check the item level before buying
 Settings). For recipes with quality ranks the base product is valued; multicraft and resourcefulness are not counted.
 
 ## Formerly Choyos
-Up to v1.18.0 this addon was called **Choyos**. To keep your data, copy
+Before its first public release this addon was called **Choyos** (up to version 1.18). To keep your data, copy
 `WTF/Account/<ACCOUNT>/SavedVariables/Choyos.lua` to `DealScout.lua` in the same folder and remove the old
 `Choyos` addon folder. The old Spanish command names still work.
 

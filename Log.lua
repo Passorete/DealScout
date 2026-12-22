@@ -307,7 +307,7 @@ function Log:Report()
       add(L["Acierto al vender (%d publicaciones terminadas, %d uds): previsto %d%%, vendido %d%% - %s"], cal.n, cal.q,
         math.floor(cal.pred / cal.q * 100 + 0.5), math.floor(cal.sold / cal.q * 100 + 0.5), table.concat(parts, "; "))
     else
-      add(L["Acierto al vender: aún no hay publicaciones terminadas con previsión (se apuntan desde v1.15.3; abre el buzón para contar las ventas)"])
+      add(L["Acierto al vender: aún no hay publicaciones terminadas con previsión (abre el buzón para contar las ventas)"])
     end
   end)
   if not ok then add(L["(no se pudo calcular)"]) end

@@ -9,7 +9,7 @@ cada objeto y te saca la lista de chollos ordenada por beneficio. Compra, venta 
 Copia la carpeta `DealScout` en `World of Warcraft/_retail_/Interface/AddOns/` y reinicia el juego.
 Si sale como "desactualizado", marca **"Cargar addons desactualizados"** en la lista de addons.
 
-## Versiones del juego (comprobado el 13/12/2026)
+## Versiones del juego (comprobado el 22/12/2026)
 
 | Juego | Versión | Archivo | Interfaz |
 |---|---|---|---|
@@ -21,7 +21,7 @@ TBC Anniversary usan el sistema antiguo de casa de subastas y **no son compatibl
 Para ver la interfaz de tu cliente: `/dump select(4, GetBuildInfo())`.
 
 ## Antes se llamaba Choyos
-Desde la v2.0.0 el addon se llama **DealScout** y los comandos están en inglés (los antiguos en español siguen valiendo).
+Hasta la versión 1.18 se llamaba **Choyos**. Desde su primera versión pública (1.0) se llama **DealScout** y los comandos están en inglés (los antiguos en español siguen valiendo).
 Para no perder tus precios e historial:
 1. Sal del juego y borra la carpeta antigua `Interface/AddOns/Choyos`.
 2. En `WTF/Account/<CUENTA>/SavedVariables/`, copia `Choyos.lua` y llama a la copia `DealScout.lua`.
@@ -41,7 +41,7 @@ El mismo addon funciona en Forever y en retail. Adaptaciones para Forever:
 - El límite de 1 escaneo completo cada 15 min es por cuenta.
 - Encantamiento (ventana antigua de "Encantar") no se lee: sus resultados casi nunca son objetos.
 
-## Lógica anti-"triples" (v1.5)
+## Lógica anti-"triples"
 Para no recomendarte compras que luego te hacen perder oro:
 - **Muro de precios**: la reventa se calcula por debajo del anuncio más barato que QUEDA después de
   comprar, no al valor de mercado. Si justo encima hay un muro, no es chollo.
@@ -59,7 +59,7 @@ Para no recomendarte compras que luego te hacen perder oro:
 - **Mis subastas**: un "regalo" bajo el suelo ya no cuenta como "superada" (no pierdes el depósito).
 - En retail, el equipo se separa por nivel de objeto (no te compra la versión de nivel bajo).
 
-## Interfaz (v3.0)
+## Interfaz
 Azul noche con un acento celeste y todas las páginas en el menú de la izquierda, a un clic:
 **Comprar** (Chollos, Vigilancia, Invertir) · **Vender** (Mis bolsas, Mis subastas, Fabricar) ·
 **Resumen** (Ganancias, Patrimonio, Historial) · **Ajustes**, abajo.
@@ -78,7 +78,7 @@ que el mercado absorbe y sin meter más de un 20-40% en un solo objeto. Muestra 
 esperado, rentabilidad, días de venta y riesgo. Clic en una fila para quitarla (el oro se reparte de
 nuevo) y **COMPRAR PLAN** para ir comprando uno tras otro (un clic por compra).
 
-## Análisis de datos (v1.3)
+## Análisis de datos
 - **Valor de mercado**: media ponderada de 14 días (los recientes pesan más) que descarta días anómalos.
 - **Ventas/día estimadas**: comparando escaneos consecutivos (unidades que desaparecen de cada precio,
   descontando las re-publicaciones). Mejora cuantos más escaneos hagas.
