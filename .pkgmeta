@@ -1,0 +1,10 @@
+package-as: DealScout
+
+ignore:
+  - docs
+  - tools
+  - .github
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown

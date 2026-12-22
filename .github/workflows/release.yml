@@ -1,0 +1,25 @@
+# Publica en CurseForge (y crea la release de GitHub) al subir una etiqueta anotada, por ejemplo:
+#   git tag -a v3.0.1 -m "DealScout 3.0.1" && git push origin v3.0.1
+# DealScout_Camelot.toc hace falta: el empaquetador reconoce _Camelot (Forever) pero no _Forever.
+# Necesita el secreto CF_API_KEY en Settings > Secrets and variables > Actions del repositorio,
+# y la línea "## X-Curse-Project-ID: <id>" en los .toc.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      CF_API_KEY: ${{ secrets.CF_API_KEY }}
+      GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: BigWigsMods/packager@v2

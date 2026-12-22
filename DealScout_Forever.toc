@@ -1,0 +1,34 @@
+## Interface: 16001, 16000
+## Title: |cff6cc4ffDealScout|r - Auction House deals
+## Title-esES: |cff6cc4ffDealScout|r - Chollos en la Casa de Subastas
+## Title-esMX: |cff6cc4ffDealScout|r - Chollos en la Casa de Subastas
+## Notes: [WoW Forever] Reads the WHOLE market in one pass, finds deals and helps you buy cheap and sell high.
+## Notes-esES: [WoW Forever] Lee TODO el mercado de una pasada, detecta chollos y te ayuda a comprar barato y vender caro.
+## Notes-esMX: [WoW Forever] Lee TODO el mercado de una pasada, detecta chollos y te ayuda a comprar barato y vender caro.
+## Author: Passorete
+## X-License: GPL-3.0-or-later
+## Version: 3.0.2
+## Category: Auction House
+## SavedVariables: DealScoutDB, ChoyosDB
+## IconTexture: Interface\AddOns\DealScout\Media\logo
+
+Locale.lua
+Locales\enUS.lua
+Core.lua
+Log.lua
+Telemetry.lua
+Style.lua
+PriceDB.lua
+Trap.lua
+Scanner.lua
+Buyer.lua
+Seller.lua
+Ledger.lua
+Crafting.lua
+History.lua
+Portfolio.lua
+Wealth.lua
+Mail.lua
+Sync.lua
+Skin.lua
+UI.lua
