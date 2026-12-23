@@ -6,6 +6,8 @@ local Buyer = ns.Module("Buyer")
 -- Estados: idle, searching, ready, none, pricing, confirm, buying, done
 Buyer.state = "idle"
 Buyer.pendingItems = {}
+Buyer.lateItems = {}  -- compras nuestras sin confirmar a tiempo: si la confirmación llega tarde, se apuntan igual
+Buyer.foreign = {}    -- compras hechas desde la ventana de Blizzard u otro addon, a la espera de confirmación
 
 function Buyer:Select(deal)
   -- había un precio pedido o sin confirmar de otro material: se anula antes de buscar este
@@ -179,11 +181,15 @@ function Buyer:OnBuyClick()
         return Say(L["El juego no dejó comprar: "] .. tostring(err))
       end
       -- No se da por comprado hasta que el servidor lo confirme
+      self.lateItems[a.auctionID] = nil
       self.pendingItems[a.auctionID] = { deal = deal, qty = a.oneByOne and 1 or a.qty,
         total = a.oneByOne and a.unit or a.total, auction = a, single = a.oneByOne }
       self.state = "buying"
       self:Timeout("buying", 6, function()
         if Buyer.pendingItems[a.auctionID] then
+          local late = Buyer.pendingItems[a.auctionID]
+          late.lateT = GetTime()
+          Buyer.lateItems[a.auctionID] = late
           Buyer.pendingItems[a.auctionID] = nil
           Buyer.state = "ready"
           ns.Track("Buy", "timeout_item", deal, plan, a.qty, a.total)
@@ -193,7 +199,9 @@ function Buyer:OnBuyClick()
       end)
     end
   elseif self.state == "confirm" then
+    Buyer.ownConfirm = true
     local ok, err = pcall(C_AuctionHouse.ConfirmCommoditiesPurchase, plan.itemID, plan.qty)
+    Buyer.ownConfirm = false
     if not ok then
       self.lastError = tostring(err)
       ns.Track("Buy", "api_fail", deal, plan)
@@ -211,7 +219,52 @@ function Buyer:OnBuyClick()
   ns.UI:RefreshBuyPanel()
 end
 
+------------------------------------------------------------------------
+-- Compras desde la ventana de Blizzard u otro addon: se apuntan en el momento, sin esperar a la factura
+-- del correo (que después confirma la cantidad y el precio)
+------------------------------------------------------------------------
+local FOREIGN_WAIT = 120
+
+function Buyer:NoteForeignBid(auctionID, amount)
+  if not auctionID or type(amount) ~= "number" then return end
+  local a = ns.Scanner.itemAuctions[auctionID]
+  local link, itemID, buyout, qty = a and a.link, nil, a and a.raw, a and a.qty or 1
+  if not (link and buyout) and C_AuctionHouse.GetAuctionInfoByID then
+    local ok, r = pcall(C_AuctionHouse.GetAuctionInfoByID, auctionID)
+    if ok and type(r) == "table" then
+      link, buyout, qty = link or r.itemLink, buyout or r.buyoutAmount, a and qty or r.quantity or 1
+      itemID = r.itemKey and r.itemKey.itemID
+    end
+  end
+  if not link or not buyout then return end -- lo apuntará la factura
+  local key, id, species, suffix = ns.KeyFromLink(link)
+  if not key then return end
+  if ns.Scanner:ItemBuyMode() == "one" then qty = 1 end
+  if amount < buyout then return end -- una puja, no una compra
+  self.foreign[auctionID] = { t = GetTime(), qty = math.max(1, qty), total = amount, link = link,
+    deal = { key = key, itemID = id or itemID, species = species, suffix = suffix, name = ns.LinkName(link), via = "manual" } }
+end
+
+if C_AuctionHouse and C_AuctionHouse.ConfirmCommoditiesPurchase and hooksecurefunc then
+  pcall(hooksecurefunc, C_AuctionHouse, "ConfirmCommoditiesPurchase", function(itemID, qty)
+    if Buyer.ownConfirm then return end
+    local p = Buyer.lastPrice
+    Buyer.foreignCommodity = nil
+    if not p or GetTime() - p.t > FOREIGN_WAIT or not itemID or not qty or qty <= 0 then return end
+    Buyer.foreignCommodity = { t = GetTime(), qty = qty, total = p.total,
+      deal = { key = tostring(itemID), itemID = itemID, name = ns.KnownName(itemID), via = "manual" } }
+  end)
+end
+
+local function BookForeign(p)
+  if not p or GetTime() - p.t > FOREIGN_WAIT then return end
+  ns.Ledger:AddBuy(p.deal, p.qty, p.total, p.link)
+  ns.Log("compra", string.format(L["Compra desde Blizzard apuntada: %d x %s por %s"], p.qty,
+    tostring(ns.ItemName(p.deal.itemID, p.deal.name)), ns.Money(p.total)))
+end
+
 ns.On("COMMODITY_PRICE_UPDATED", function(unitPrice, totalPrice)
+  Buyer.lastPrice = { total = totalPrice, t = GetTime() }
   ns.Log("compra", L["Precio del servidor:"], ns.Money(unitPrice), L["/u, total"], ns.Money(totalPrice), L["- estado"], tostring(Buyer.state))
   if Buyer.state ~= "pricing" or not Buyer.plan then return end
   local plan = Buyer.plan
@@ -247,8 +300,10 @@ end)
 
 ns.On("COMMODITY_PURCHASE_SUCCEEDED", function()
   local p = Buyer.pendingCommodity
-  Buyer.pendingCommodity = nil
-  if not p or GetTime() - p.t > 60 then return end
+  local foreign = Buyer.foreignCommodity
+  Buyer.pendingCommodity, Buyer.foreignCommodity = nil, nil
+  if not p then return BookForeign(foreign) end
+  if GetTime() - p.t > 180 then return end
   local deal, plan = p.deal, p.plan
   ns.Ledger:AddBuy(deal, p.qty, p.total)
   ns.Track("Buy", "ok", deal, plan, p.qty, p.total)
@@ -266,7 +321,7 @@ end)
 
 ns.On("COMMODITY_PURCHASE_FAILED", function()
   ns.Log("compra", L["Servidor: COMMODITY_PURCHASE_FAILED - estado"], tostring(Buyer.state))
-  Buyer.pendingCommodity = nil
+  Buyer.pendingCommodity, Buyer.foreignCommodity = nil, nil
   if Buyer.state == "buying" or Buyer.state == "pricing" then
     Buyer.waitToken = nil
     ns.Track("Buy", "failed", Buyer.deal, Buyer.plan)
@@ -279,10 +334,22 @@ end)
 local function ItemBought(auctionID)
   ns.Log("compra", L["Servidor confirma subasta"], tostring(auctionID), Buyer.pendingItems[auctionID] and L["(nuestra)"] or L["(ajena)"])
   local p = Buyer.pendingItems[auctionID]
-  if not p then return end
+  if not p then
+    local late, foreign = Buyer.lateItems[auctionID], Buyer.foreign[auctionID]
+    Buyer.lateItems[auctionID], Buyer.foreign[auctionID] = nil, nil
+    if late and GetTime() - late.lateT < 180 then
+      ns.Ledger:AddBuy(late.deal, late.qty, late.total, late.auction.link)
+      ns.Print(L["|cff62d58cComprado|r"], ns.ItemName(late.deal.itemID, late.deal.name), L["por"], ns.Money(late.total))
+      if late.deal.maxQty then late.deal.maxQty = math.max(0, late.deal.maxQty - late.qty) end
+      if Buyer.deal == late.deal and (Buyer.state == "ready" or Buyer.state == "none") then Buyer:Select(late.deal) end
+    else
+      BookForeign(foreign)
+    end
+    return
+  end
   Buyer.pendingItems[auctionID] = nil
   Buyer.waitToken = nil
-  ns.Ledger:AddBuy(p.deal, p.qty, p.total)
+  ns.Ledger:AddBuy(p.deal, p.qty, p.total, p.auction.link)
   ns.Track("Buy", "ok", p.deal, Buyer.plan, p.qty, p.total)
   ns.Print(L["|cff62d58cComprado|r"], ns.ItemName(p.deal.itemID, p.deal.name), L["por"], ns.Money(p.total))
   local plan = Buyer.plan

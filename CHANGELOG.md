@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.1.0 (2026-12-23)
+
+- **Right-click search** (Sell and every other list): it now clears the category and filters left in Blizzard's window,
+  which could hide the item; waits its turn instead of colliding with DealScout's own searches; goes ahead of a running
+  price analysis; and if the exact name finds nothing, tries the base name (items with a random suffix).
+- **What you paid**: purchases made from Blizzard's window or another addon are recorded right away, not only when
+  the mail is read. A confirmation that arrives late is no longer lost.
+- **What you paid**: gear with a suffix or item level, and items whose name wasn't loaded yet, are now recorded as the
+  exact item, so their cost shows up in Sell. Purchases already saved without it are repaired when the item is in your
+  bags or its mail is still in the mailbox.
+- Several purchases of the same item: each invoice now confirms its own purchase.
+- **Sell**: if the ledger counts your units as already sold, "Cost you" shows your last purchase price with a "~".
+- If the Auction House doesn't answer, the search is repeated once. "No answer" is no longer taken as "no competition".
+
 ## 1.0.1 (2026-12-22)
 
 - **Profits**: fixed an error when reading purchase invoices from the mailbox. It could leave the sales behind them

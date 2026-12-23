@@ -29,7 +29,7 @@ function Seller:ScanBags()
               local cs = C_AuctionHouse.GetItemCommodityStatus(loc)
               it = {
                 key = key, itemID = info.itemID, species = species, suffix = suffix, ilvl = ilvl, link = info.hyperlink,
-                name = info.hyperlink and info.hyperlink:match("|h%[(.-)%]|h"),
+                name = ns.LinkName(info.hyperlink),
                 qty = 0, locs = {},
                 commodity = cs == Enum.ItemCommodityStatus.Commodity,
                 -- objeto seguro (no material): se vende de uno en uno, comisión exacta por unidad
@@ -39,7 +39,8 @@ function Seller:ScanBags()
                 myLowest = old and old.myLowest, info = old and old.info, priceWarn = old and old.priceWarn,
                 trapSeen = old and old.trapSeen,
                 -- lo ya calculado se reaprovecha si nada ha cambiado (ver PriceSig)
-                sig = old and old.sig, cost = old and old.cost, hold = old and old.hold, margin = old and old.margin,
+                sig = old and old.sig, cost = old and old.cost, lastCost = old and old.lastCost,
+                lastCostT = old and old.lastCostT, hold = old and old.hold, margin = old and old.margin,
                 vendorPrice = old and old.vendorPrice, vendorBetter = old and old.vendorBetter,
               }
               byKey[key] = it
@@ -54,6 +55,7 @@ function Seller:ScanBags()
   end
   table.sort(order, function(a, b) return (a.name or "") < (b.name or "") end)
   self.byKey, self.items = byKey, order
+  ns.Ledger:Learn(order) -- compras apuntadas solo por el nombre: aquí se sabe qué objeto exacto son
   -- BAG_UPDATE_DELAYED salta muchas veces seguidas al publicar (una por subasta de la multiventa): el precio
   -- óptimo solo se recalcula en lo que ha cambiado (cantidad, compras, duración, aviso de actualización...)
   for _, it in ipairs(order) do
@@ -350,6 +352,8 @@ function Seller:ComputePrice(it)
   -- Lo que te costó y lo que ganarías a este precio
   local cost, hold = ns.Ledger:CostBasis(it.key)
   it.cost, it.hold, it.margin = cost, hold, nil
+  it.lastCost, it.lastCostT = nil, nil
+  if not cost then it.lastCost, it.lastCostT = ns.Ledger:LastCost(it.key) end
   if cost and it.price then
     local q = math.max(1, it.qty)
     -- el depósito se devuelve al vender: solo cuenta lo que se espera perder (lo que caduca)
@@ -435,9 +439,18 @@ function Seller:Analyze(only)
       local ok, k = pcall(C_AuctionHouse.GetItemKeyFromItem, it.locs[1])
       if ok then itemKey = k end
     end
-    ns.Scanner:FindAuctions({ itemID = it.itemID, species = it.species, suffix = it.suffix, name = it.name,
-      itemKey = itemKey }, function(results)
+    ns.Scanner:FindAuctions({ itemID = it.itemID, species = it.species, suffix = it.suffix, ilvl = it.ilvl,
+      name = it.name, itemKey = itemKey }, function(results, _, _, err)
       done = done + 1
+      -- si las bolsas se han releído mientras tanto, el objeto es una tabla nueva
+      it = Seller.byKey and Seller.byKey[it.key] or it
+      if err then
+        -- sin respuesta no es "sin competencia": no se toca el precio ni se publica con "siguiente"
+        it.analyzed = false
+        if not it.manual then it.status = L["|cffffb35csin respuesta: analiza otra vez|r"] end
+        ns.UI:SetStatus(string.format(L["Analizando precios: %d / %d"], done, #list))
+        return ns.UI:RefreshSell()
+      end
       it.analyzed = true
       it.comp, it.myLowest = {}, nil
       for _, r in ipairs(results or {}) do
@@ -673,7 +686,7 @@ end
 function Seller:PostNext()
   if self.pending then return self:ConfirmPending() end
   for _, it in ipairs(self.items) do
-    if not it.posted and it.price and it.status ~= L["sin analizar"] and not it.vendorBetter then
+    if not it.posted and it.price and (it.analyzed or it.manual) and not it.vendorBetter then
       return self:Post(it)
     end
   end
@@ -867,8 +880,12 @@ ns.On("OWNED_AUCTIONS_UPDATED", function()
   local total, done = 0, 0
   for _ in pairs(byItem) do total = total + 1 end
   for _, g in pairs(byItem) do
-    ns.Scanner:Search(g.itemKey, function(results)
+    ns.Scanner:Search(g.itemKey, function(results, _, _, err)
       done = done + 1
+      if err then
+        for _, rec in ipairs(g.recs) do rec.status = L["|cffffb35csin respuesta: revisa otra vez|r"] end
+        return ns.UI:RefreshOwned()
+      end
       -- Suelo: por debajo no merece la pena seguir a nadie (son "regalos" que se llevan los revendedores)
       local key = g.recs[1].key
       local st = ns.PriceDB:GetStats(key)

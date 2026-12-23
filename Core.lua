@@ -518,6 +518,27 @@ function ns.RememberName(itemID, name)
   end
 end
 
+-- Nombre sin colores ni iconos (en retail el enlace lleva dentro el icono de calidad, |A...|a)
+function ns.CleanName(name)
+  if type(name) ~= "string" then return nil end
+  name = name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|A.-|a", ""):gsub("|T.-|t", "")
+  name = name:gsub("^%s+", ""):gsub("%s+$", "")
+  return name ~= "" and name or nil
+end
+
+function ns.LinkName(link)
+  return type(link) == "string" and ns.CleanName(link:match("|h%[(.-)%]|h")) or nil
+end
+
+-- Nombre de verdad o nil (ItemName devuelve "cargando..." si el juego aún no lo tiene: no sirve para buscar)
+function ns.KnownName(itemID)
+  if not itemID then return nil end
+  local name = C_Item.GetItemNameByID(itemID)
+  if not name and ns.db then name = ns.db.names[itemID] end
+  if not name and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, itemID) end
+  return ns.CleanName(name)
+end
+
 function ns.ItemName(itemID, fallback)
   if fallback and fallback ~= "" then return fallback end
   if not itemID then return "?" end
