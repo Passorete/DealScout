@@ -198,6 +198,8 @@ Un chollo que tardarás días en revender pierde depósitos por el camino.
     En tu juego dijo 0 s para las dos cosas. **[medido]**
     **[código]** DealScout lo guarda y lo enseña en `/dealscout informe`. **[medido]**
 - DealScout lee las facturas del correo para apuntar las compras y ventas exactas (registro de compras).
+  - Desde la 1.1.0, las compras hechas en la ventana de Blizzard se apuntan en el momento y la factura las confirma.
+    El objeto exacto (sufijo) sale del adjunto de la carta (`GetInboxItemLink`), porque la factura solo trae el nombre.
 - Mientras ese oro no llega, el patrimonio cuenta lo ya vendido (y su depósito) como subastas.
 
 ## 9. Cancelar

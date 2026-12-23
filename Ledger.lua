@@ -20,11 +20,12 @@ local function Bump() local l = Book() l.rev = (l.rev or 0) + 1 end
 ------------------------------------------------------------------------
 -- Nombre -> objeto (las facturas solo traen el nombre)
 ------------------------------------------------------------------------
-local byName
+local byName, byNameT
 local function ItemIDByName(name)
   if not name then return nil end
-  if not byName then
-    byName = {}
+  -- los nombres se van aprendiendo: si falta uno, se vuelve a leer la lista (como mucho cada 30 s)
+  if not byName or (not byName[name] and time() - byNameT >= 30) then
+    byName, byNameT = {}, time()
     for id, n in pairs(ns.db.names or {}) do
       if type(n) == "string" and tonumber(id) then byName[n] = tonumber(id) end
     end
@@ -42,11 +43,13 @@ Ledger.ItemIDByName = ItemIDByName
 ------------------------------------------------------------------------
 -- Apuntes
 ------------------------------------------------------------------------
-function Ledger:AddBuy(deal, qty, total)
+-- link (opcional): enlace de lo comprado. Da la clave exacta (sufijo, nivel), la misma que tendrá en las bolsas
+function Ledger:AddBuy(deal, qty, total, link)
+  local key = link and ns.KeyFromLink(link) or deal.key
   table.insert(Book().buys, {
-    t = time(), key = deal.key, itemID = deal.itemID,
-    name = ns.ItemName(deal.itemID, deal.name), qty = qty, total = total,
-    char = UnitName("player"), via = "choyos",
+    t = time(), key = key, itemID = deal.itemID,
+    name = ns.LinkName(link) or ns.CleanName(deal.name) or ns.KnownName(deal.itemID), qty = qty, total = total,
+    char = UnitName("player"), via = deal.via or "choyos",
     -- lo que prometía el chollo (para medir si las recomendaciones aciertan)
     src = deal.source, cf = deal.conf, mv = deal.mv, v = deal.value,
   })
@@ -121,12 +124,42 @@ end
 local function SaleSig(e) return Sig("s", e.name, e.gross, e.qty) end
 local function BuySig(e) return e.inv and Sig("b", e.name, e.total, e.qty) or "" end
 
+-- Objeto adjunto a una carta de compra: clave exacta, itemID y unidades
+local function Attached(i)
+  local link = GetInboxItemLink and GetInboxItemLink(i, 1)
+  local key, id
+  if type(link) == "string" then key, id = ns.KeyFromLink(link) end
+  local n = 0
+  for j = 1, tonumber(ATTACHMENTS_MAX_RECEIVE) or 16 do
+    local c = GetInboxItem and select(4, GetInboxItem(i, j))
+    n = n + (tonumber(c) or 0)
+  end
+  return key, id, n > 0 and n or nil
+end
+
+-- Compra ya apuntada y sin confirmar a la que corresponde una factura.
+-- exact: solo si coinciden cantidad y precio (así cada factura encuentra primero la suya)
+local function FindUnconfirmed(buys, claimed, inv, exact)
+  local best, bestD
+  for _, b in ipairs(buys) do
+    local d = math.abs((b.t or 0) - inv.t)
+    if not b.inv and not claimed[b] and d < MATCH_WINDOW then
+      local equal = b.qty == inv.qty and b.total == inv.total
+      local same = b.name == inv.name or (inv.key and b.key == inv.key)
+        or (equal and inv.itemID and b.itemID == inv.itemID)
+      if same and (equal or not exact) and (not best or d < bestD) then best, bestD = b, d end
+    end
+  end
+  return best
+end
+
 local function ReadInvoices()
   local l = Book()
   local now = time()
   local claimedS, claimedB = {}, {}
   local changed = false
   local shown, total = GetInboxNumItems()
+  local waiting = {} -- facturas de compra que aún no están apuntadas
   for i = 1, shown do
     local daysLeft = select(7, GetInboxHeaderInfo(i))
     local invoiceType, itemName, _, bid, _, _, consignment, _, _, _, count = GetInboxInvoiceInfo(i)
@@ -142,34 +175,42 @@ local function ReadInvoices()
           changed = true
         end
       else
+        local key, id, units = Attached(i)
+        if not tonumber(count) and units then qty = units end
         local sig = Sig("b", itemName, bid, qty)
-        if not Claim(l.buys, sig, received, claimedB, BuySig) then
-          -- ¿Es una compra de DealScout aún sin confirmar? Se corrige con el dato real
-          local match
-          for _, b in ipairs(l.buys) do
-            if not b.inv and not claimedB[b] and b.name == itemName and math.abs(b.t - received) < MATCH_WINDOW then
-              match = b
-              break
-            end
-          end
-          if match then
-            if match.qty ~= qty or match.total ~= bid then
-              ns.Log("registro", string.format(L["Factura corrige compra de %s: %d uds por %s (DealScout había apuntado %d por %s)"],
-                itemName, qty, ns.Money(bid), match.qty, ns.Money(match.total)))
-            end
-            match.qty, match.total, match.inv, match.sig, match.bad = qty, bid, true, sig, nil
-            claimedB[match] = true
-          else
-            local id = ItemIDByName(itemName)
-            local e = { t = received, name = itemName, itemID = id, key = id and tostring(id), qty = qty, total = bid,
-              via = "manual", inv = true, sig = sig }
-            table.insert(l.buys, e)
-            claimedB[e] = true
-            ns.Log("registro", string.format(L["Compra apuntada desde el correo: %d x %s por %s"], qty, itemName, ns.Money(bid)))
-          end
+        local e = Claim(l.buys, sig, received, claimedB, BuySig)
+        if not e then
+          waiting[#waiting + 1] = { t = received, name = itemName, key = key, itemID = id, qty = qty, total = bid, sig = sig }
+        elseif key and e.key ~= key then
+          e.key, e.itemID = key, id -- se apuntó solo por el nombre: el objeto adjunto dice cuál es
           changed = true
         end
       end
+    end
+  end
+  for pass = 1, 2 do
+    for _, inv in ipairs(waiting) do
+      local match = not inv.done and FindUnconfirmed(l.buys, claimedB, inv, pass == 1)
+      if match then
+        -- Compra apuntada al momento y aún sin confirmar: se corrige con el dato real
+        if match.qty ~= inv.qty or match.total ~= inv.total then
+          ns.Log("registro", string.format(L["Factura corrige compra de %s: %d uds por %s (DealScout había apuntado %d por %s)"],
+            inv.name, inv.qty, ns.Money(inv.total), match.qty, ns.Money(match.total)))
+        end
+        match.name, match.qty, match.total, match.inv, match.sig, match.bad = inv.name, inv.qty, inv.total, true, inv.sig, nil
+        if inv.key then match.key, match.itemID = inv.key, inv.itemID end
+        claimedB[match], inv.done, changed = true, true, true
+      end
+    end
+  end
+  for _, inv in ipairs(waiting) do
+    if not inv.done then
+      local id = inv.itemID or ItemIDByName(inv.name)
+      local e = { t = inv.t, name = inv.name, itemID = id, key = inv.key or (id and tostring(id)), qty = inv.qty,
+        total = inv.total, via = "manual", inv = true, sig = inv.sig }
+      table.insert(l.buys, e)
+      claimedB[e], changed = true, true
+      ns.Log("registro", string.format(L["Compra apuntada desde el correo: %d x %s por %s"], inv.qty, inv.name, ns.Money(inv.total)))
     end
   end
   -- Hasta cuándo están apuntadas todas las ventas (solo si el buzón muestra todas las cartas)
@@ -293,6 +334,51 @@ end
 function Ledger:CostBasis(key)
   local h = key and self:Holdings()[key]
   if h and h.qty > 0 then return h.cost, h end
+end
+
+-- Lo último que pagaste por unidad, aunque el registro dé esas unidades por vendidas (solo informa)
+function Ledger:LastCost(key)
+  local h = key and self:Holdings()[key]
+  local lot = h and h.all[#h.all]
+  if lot then return lot.unit, lot.t end
+end
+
+-- Compras apuntadas sin saber qué objeto exacto eran (la factura solo trae el nombre): no salían como coste al
+-- vender. Se completan con lo que hay en las bolsas (mismo nombre) o, si no, con los nombres conocidos.
+-- items: lista de Seller:ScanBags
+function Ledger:Learn(items)
+  local l = Book()
+  local sig = #l.buys .. ":" .. (l.rev or 0)
+  if self.weakSig ~= sig then
+    self.weak, self.weakSig = {}, sig
+    for _, b in ipairs(l.buys) do
+      if not b.key or not b.name or b.name:find("|", 1, true)
+        or (b.itemID and b.key == tostring(b.itemID) and ns.IsGear(b.itemID)) then
+        table.insert(self.weak, b)
+      end
+    end
+  end
+  if #self.weak == 0 then return end
+  local bag = {}
+  for _, it in ipairs(items) do
+    -- dos objetos con el mismo nombre (p. ej. calidades de un material): no se puede saber cuál es
+    if it.name then bag[it.name] = bag[it.name] == nil and it or false end
+  end
+  local changed = false
+  for _, b in ipairs(self.weak) do
+    if b.itemID and (not b.name or b.name:find("|", 1, true)) then
+      local n = ns.KnownName(b.itemID) -- se guardó "cargando..." en vez del nombre
+      if n then b.name, changed = n, true end
+    end
+    local it = b.name and bag[b.name]
+    if it and it.key ~= b.key and (not b.itemID or b.itemID == it.itemID) then
+      b.key, b.itemID, changed = it.key, it.itemID, true
+    elseif not b.key and it == nil then
+      local id = ItemIDByName(b.name)
+      if id then b.key, b.itemID, changed = tostring(id), id, true end
+    end
+  end
+  if changed then Bump() end
 end
 
 -- Coste medio de todo lo comprado (histórico)

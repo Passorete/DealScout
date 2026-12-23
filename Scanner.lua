@@ -684,9 +684,21 @@ function Scanner:Reset()
   -- si ya estaba leyendo, el propio escaneo se detiene; si ya había leído todo, termina sin problema
 end
 
+-- job.front: lo que acabas de pedir con un clic pasa delante de los análisis en cola (en orden de llegada).
+-- job.tag: una petición nueva con la misma etiqueta sustituye a las que aún no han salido.
 function Scanner:Enqueue(job)
-  jobs[#jobs + 1] = job
+  if job.front then
+    local i = 1
+    while jobs[i] and jobs[i].front do i = i + 1 end
+    table.insert(jobs, i, job)
+  else
+    jobs[#jobs + 1] = job
+  end
   self:Next()
+end
+
+function Scanner:DropJobs(tag)
+  for i = #jobs, 1, -1 do if jobs[i].tag == tag then table.remove(jobs, i) end end
 end
 
 -- Blizzard: "Search queries are restricted to 100 calls per minute" (documentación de SendSearchQuery).
@@ -720,17 +732,37 @@ function Scanner:Next()
   local token = {}
   current.token = token
   local ok
-  if current.kind == "browse" then
+  if current.kind == "ui" then
+    ok = pcall(current.run)
+  elseif current.kind == "browse" then
     ok = pcall(C_AuctionHouse.SendBrowseQuery, {
       searchString = current.text, sorts = Sorts(), filters = {}, itemClassFilters = {},
     })
   else
     ok = pcall(C_AuctionHouse.SendSearchQuery, current.itemKey, Sorts(), true)
   end
-  if not ok then return Scanner:Finish(nil) end
+  if not ok then return Scanner:Finish(nil, nil, nil, "timeout") end
   C_Timer.After(current.timeout or 5, function()
-    if current and current.token == token then Scanner:Finish(nil) end
+    if current and current.token == token then Scanner:TimedOut() end
   end)
+end
+
+-- Sin respuesta: el juego descarta mensajes cuando se juntan varios. Se repite una vez y, si tampoco llega,
+-- se avisa con "timeout" (no es lo mismo que "no hay nadie vendiendo").
+function Scanner:TimedOut()
+  local job = current
+  if not job.retried then
+    job.retried = true
+    current = nil
+    table.insert(jobs, 1, job)
+    return self:Next()
+  end
+  if job.kind == "search" then
+    -- puede que los datos estén aunque el aviso llegara con otra clave
+    local ok, res = pcall(Scanner.CollectItems, job.itemKey)
+    if ok and res and #res > 0 then return self:Finish(res, false, job.itemKey) end
+  end
+  self:Finish(nil, nil, nil, "timeout")
 end
 
 function Scanner:Finish(...)
@@ -750,7 +782,7 @@ end
 ns.On("AUCTION_HOUSE_THROTTLED_SYSTEM_READY", function() Scanner:Next() end)
 
 ns.On("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", function()
-  if current and current.kind == "browse" then
+  if current and (current.kind == "browse" or current.kind == "ui") then
     Scanner:Finish(C_AuctionHouse.GetBrowseResults())
   end
 end)
@@ -863,10 +895,13 @@ local function CollectItems(itemKey)
   return out
 end
 
+Scanner.CollectItems = CollectItems
+
 -- Cuando compras desde la ventana de Blizzard, se apunta qué cantidad manda por un montón
 if C_AuctionHouse and C_AuctionHouse.PlaceBid and hooksecurefunc then
   pcall(hooksecurefunc, C_AuctionHouse, "PlaceBid", function(auctionID, amount)
     if ns.Buyer and ns.Buyer.ownBid then return end
+    if ns.Buyer and ns.Buyer.NoteForeignBid then pcall(ns.Buyer.NoteForeignBid, ns.Buyer, auctionID, amount) end
     local a = auctionID and Scanner.itemAuctions[auctionID]
     if not a or not amount then return end
     ns.Log("api", string.format(L["Compra desde Blizzard: subasta %s, %d uds, buyoutAmount %d, enviado %d"],
@@ -888,30 +923,47 @@ ns.On("COMMODITY_SEARCH_RESULTS_UPDATED", function(itemID)
   end
 end)
 
+-- ¿La respuesta es de la variante pedida? (otra ventana puede estar buscando el mismo objeto con otro sufijo)
+local function SameKey(want, got)
+  if not got or got.itemID ~= want.itemID then return false end
+  for _, k in ipairs({ "itemSuffix", "itemLevel", "battlePetSpeciesID" }) do
+    local w = want[k] or 0
+    if w ~= 0 and (got[k] or 0) ~= w then return false end
+  end
+  return true
+end
+
 ns.On("ITEM_SEARCH_RESULTS_UPDATED", function(itemKey)
-  if current and current.kind == "search" and itemKey and itemKey.itemID == current.itemKey.itemID then
+  if current and current.kind == "search" and SameKey(current.itemKey, itemKey) then
     Scanner:Finish(CollectItems(itemKey), false, itemKey)
   end
 end)
 
-function Scanner:Search(itemKey, cb)
-  self:Enqueue({ kind = "search", itemKey = itemKey, cb = cb })
+-- opts (opcional): { front = true, tag = "..." } (ver Enqueue)
+function Scanner:Search(itemKey, cb, opts)
+  self:Enqueue({ kind = "search", itemKey = itemKey, cb = cb, front = opts and opts.front, tag = opts and opts.tag })
 end
 
-function Scanner:Browse(text, cb)
-  self:Enqueue({ kind = "browse", text = text, cb = cb })
+function Scanner:Browse(text, cb, opts)
+  self:Enqueue({ kind = "browse", text = text, cb = cb, front = opts and opts.front, tag = opts and opts.tag })
+end
+
+-- Búsqueda que se ve en la ventana de Blizzard: run() la lanza; cb recibe la lista al llegar
+function Scanner:BrowseUI(run, cb)
+  self:Enqueue({ kind = "ui", run = run, cb = cb, front = true, tag = "ui" })
 end
 
 -- Encuentra las subastas reales de un objeto (para comprar o comparar precios).
--- cb(results, isCommodity, itemKey) ; results = nil si no se encontró nada
-function Scanner:FindAuctions(info, cb)
+-- cb(results, isCommodity, itemKey, err) ; results = nil si no se encontró nada (err = "timeout" si no contestó)
+function Scanner:FindAuctions(info, cb, opts)
   local itemID, species, suffix, ilvl = info.itemID, info.species, info.suffix, info.ilvl
   -- con sufijo se busca por el nombre base (el buscador encuentra todas las variantes)
-  local name = (suffix and C_Item.GetItemNameByID(itemID)) or info.name or ns.ItemName(itemID)
+  local name = (suffix and C_Item.GetItemNameByID(itemID)) or ns.CleanName(info.name) or ns.KnownName(itemID)
 
   local function viaBrowse()
     if not name then cb(nil) return end
-    self:Browse(name, function(results)
+    self:Browse(name, function(results, _, _, err)
+      if err then return cb(nil, nil, nil, err) end
       local best
       for _, r in ipairs(results or {}) do
         local k = r.itemKey
@@ -920,18 +972,18 @@ function Scanner:FindAuctions(info, cb)
           if not best or (r.minPrice or 0) < (best.minPrice or 0) then best = r end
         end
       end
-      if best then self:Search(best.itemKey, cb) else cb(nil) end
-    end)
+      if best then self:Search(best.itemKey, cb, opts) else cb(nil) end
+    end, opts)
   end
 
   if info.itemKey then
-    self:Search(info.itemKey, cb)
+    self:Search(info.itemKey, cb, opts)
   elseif species or suffix or ns.IsGear(itemID) then
     viaBrowse() -- equipo y mascotas dependen de nivel/especie: buscar por nombre
   else
     self:Search(C_AuctionHouse.MakeItemKey(itemID), function(results, isCommodity, key)
       if results and #results > 0 then cb(results, isCommodity, key) else viaBrowse() end
-    end)
+    end, opts)
   end
 end
 
@@ -1267,7 +1319,7 @@ function Scanner:AddWatch(input, maxPrice)
     if itemID then key = tostring(itemID) end
   end
   if not key then ns.Print(L["Usa un enlace de objeto (mayús+clic) o un ID de objeto."]) return end
-  local name = input and input:match("|h%[(.-)%]|h") or ns.ItemName(itemID)
+  local name = ns.LinkName(input) or ns.ItemName(itemID)
   ns.db.watchlist[key] = { itemID = itemID, species = species, suffix = suffix, ilvl = ilvl, name = name,
     maxPrice = maxPrice }
   ns.Print(L["Vigilando"], name, maxPrice and (L["hasta "] .. ns.Money(maxPrice)) or L["(por % de mercado)"])

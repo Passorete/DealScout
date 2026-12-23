@@ -1040,7 +1040,7 @@ function UI:BuildDeals(page)
   -- Plan B: abrir el objeto en la ventana de Blizzard para comprarlo a mano
   self.openInAH = Button(panel, L["Ver en la subasta"], 120, 22, function()
     local d = ns.Buyer.deal
-    if d then UI:SearchInAH(ns.ItemName(d.itemID, d.name)) end
+    if d then UI:SearchInAH(d.name or ns.KnownName(d.itemID), d.itemID) end
   end, "ghost")
   self.openInAH:SetPoint("BOTTOMRIGHT", self.buyBtn, "BOTTOMLEFT", -8, 0)
 end
@@ -1531,6 +1531,9 @@ function UI:RefreshSell()
       if not ns.settings.sellBelowCost then
         lines[#lines + 1] = GREY .. L["No se baja de lo que pagaste (puedes permitirlo en Ajustes).|r"]
       end
+    elseif it.lastCost then
+      lines[#lines + 1] = string.format(L["|cff6cc4ffTu última compra:|r %s /u (%s)"], M(it.lastCost), Ago(it.lastCostT))
+      lines[#lines + 1] = GREY .. L["El registro cuenta esas unidades como ya vendidas: no limita el precio.|r"]
     end
     if it.vendorPrice then
       lines[#lines + 1] = L["Un vendedor (NPC) te paga "] .. M(it.vendorPrice) .. " /u" ..
@@ -1538,13 +1541,13 @@ function UI:RefreshSell()
     end
     rows[#rows + 1] = {
       ref = it, itemID = it.itemID, link = it.link, lines = lines,
-      sv = { nil, it.qty, st and st.mv or 0, it.lowest or 0, it.cost or 0, it.price or 0,
+      sv = { nil, it.qty, st and st.mv or 0, it.lowest or 0, it.cost or it.lastCost or 0, it.price or 0,
         ns.DurationHours(ns.Seller:PostDuration(it)) },
       card = { itemID = it.itemID, key = it.key, link = it.link, species = it.species, suffix = it.suffix,
         loc = it.locs and it.locs[1] },
       cols = {
         ns.ItemName(it.itemID, it.name), tostring(it.qty), M(st and st.mv), M(it.lowest),
-        it.cost and M(it.cost) or (GREY .. "-|r"),
+        it.cost and M(it.cost) or it.lastCost and (GREY .. "~|r" .. M(it.lastCost)) or (GREY .. "-|r"),
         it.price and ("|cffffffff" .. M(it.price) .. "|r") or "-",
         (it.info and it.info.duration or ns.Seller:FixedDuration()) and ns.DurationLabel(ns.Seller:PostDuration(it))
           or (GREY .. ns.DurationLabel(ns.Seller:PostDuration(it)) .. "|r"),
@@ -1591,7 +1594,7 @@ function UI:RefreshOwned()
     if a.undercut and not a.cancelled then under = under + 1 end
     rows[#rows + 1] = {
       ref = a, itemID = a.itemID, link = a.link, sv = { nil, a.qty or 1, a.unit or 0, a.lowest or 0 },
-      cols = { (a.link and a.link:match("|h%[(.-)%]|h")) or ns.ItemName(a.itemID), tostring(a.qty or 1),
+      cols = { ns.LinkName(a.link) or ns.ItemName(a.itemID), tostring(a.qty or 1),
         M(a.unit), M(a.lowest), a.status },
     }
   end
@@ -2274,29 +2277,68 @@ end
 ------------------------------------------------------------------------
 -- Buscar un objeto en la ventana de la casa de subastas de Blizzard
 ------------------------------------------------------------------------
-local function CleanName(name)
-  return name and (name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) or nil
+-- Lanza la búsqueda en la ventana de Blizzard. Antes quita la categoría y los filtros que hubiera puestos:
+-- se suman a la búsqueda (con "Armas" elegida, buscar una tela no encontraba nada).
+local function BlizzardSearch(text)
+  local ah = AuctionHouseFrame
+  local ok = pcall(function()
+    if ah.SetDisplayMode and AuctionHouseFrameDisplayMode and AuctionHouseFrameDisplayMode.Buy then
+      ah:SetDisplayMode(AuctionHouseFrameDisplayMode.Buy)
+    end
+    local bar, cats = ah.SearchBar, ah.CategoriesList
+    if cats and cats.SetSelectedCategory then pcall(cats.SetSelectedCategory, cats, nil) end
+    if bar.FilterButton and bar.FilterButton.Reset then pcall(bar.FilterButton.Reset, bar.FilterButton) end
+    bar.SearchBox:SetText(text)
+    bar:StartSearch()
+  end)
+  if not ok then
+    C_AuctionHouse.SendBrowseQuery({ searchString = (text:gsub('"', "")), sorts = {
+      { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }, filters = {}, itemClassFilters = {} })
+  end
 end
 
-function UI:SearchInAH(name)
-  name = CleanName(name)
-  if not name or name == "" then return end
+-- itemID (opcional): para saber si lo encontrado es ese objeto y para el nombre sin sufijo
+function UI:SearchInAH(name, itemID, try)
+  name = ns.CleanName(name)
+  if not name then
+    -- el juego aún no ha cargado el nombre: se espera un momento (como mucho 5 veces)
+    try = (try or 0) + 1
+    if itemID and ns.ahOpen and try <= 5 then
+      local token = {}
+      self.searchToken = token
+      C_Timer.After(0.5, function()
+        if UI.searchToken == token then UI:SearchInAH(ns.KnownName(itemID), itemID, try) end
+      end)
+    end
+    return
+  end
   if not ns.ahOpen or not AuctionHouseFrame then
     ns.Print(L["Abre la casa de subastas para buscar"], name)
     return
   end
-  local ok = pcall(function()
-    if AuctionHouseFrame.SetDisplayMode and AuctionHouseFrameDisplayMode and AuctionHouseFrameDisplayMode.Buy then
-      AuctionHouseFrame:SetDisplayMode(AuctionHouseFrameDisplayMode.Buy)
-    end
-    local bar = AuctionHouseFrame.SearchBar
-    bar.SearchBox:SetText('"' .. name .. '"') -- entre comillas = búsqueda exacta
-    bar:StartSearch()
-  end)
-  if not ok then
-    C_AuctionHouse.SendBrowseQuery({ searchString = name, sorts = {
-      { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }, filters = {}, itemClassFilters = {} })
+  -- 1) entre comillas = búsqueda exacta; 2) si no sale, el nombre base sin comillas (los objetos con sufijo,
+  -- "del oso", están a la venta con el nombre base)
+  local texts = { '"' .. name .. '"', itemID and itemID ~= 82800 and ns.KnownName(itemID) or name } -- (82800: jaula de mascota)
+  local token = {}
+  self.searchToken = token
+  ns.Scanner:DropJobs("ui")
+  if ns.Scanner.quickScanning then
+    UI:SetStatus(L["Escaneo rápido en marcha: la búsqueda saldrá en cuanto termine de leer la lista."])
   end
+  local function Try(i)
+    ns.Scanner:BrowseUI(function() BlizzardSearch(texts[i]) end, function(results, _, _, err)
+      if UI.searchToken ~= token then return end -- ya has pedido otra
+      if err then return UI:SetStatus(L["La casa de subastas no ha contestado a la búsqueda. Prueba otra vez."]) end
+      local found = false
+      for _, r in ipairs(results or {}) do
+        if not itemID or (r.itemKey and r.itemKey.itemID == itemID) then found = true break end
+      end
+      if found then return end
+      if texts[i + 1] then return Try(i + 1) end
+      UI:SetStatus(string.format(L["Nadie vende %s ahora mismo."], name))
+    end)
+  end
+  Try(1)
 end
 
 ------------------------------------------------------------------------
@@ -2378,7 +2420,7 @@ function UI:BuildCard()
   end
 
   local search = Button(f, L["Buscar en la subasta"], 160, 28, function()
-    if f.info then UI:SearchInAH(f.info.searchName) end
+    if f.info then UI:SearchInAH(f.info.searchName, f.info.itemID) end
   end, "primary")
   search:SetPoint("BOTTOMLEFT", 10, 10)
   local watch = Button(f, L["Vigilar"], 90, 28, function()
@@ -2408,16 +2450,16 @@ function UI:ShowItemCard(info, doSearch)
       info.key = tostring(info.itemID)
     end
   end
-  local linkName = info.link and info.link:match("|h%[(.-)%]|h")
+  local linkName = ns.LinkName(info.link)
   info.display = linkName or ns.ItemName(info.itemID, info.name)
-  info.searchName = (info.species or info.suffix) and (linkName or info.name) or ns.ItemName(info.itemID, linkName)
+  info.searchName = linkName or ns.CleanName(info.name) or (not info.species and ns.KnownName(info.itemID)) or nil
   f.info, f.live = info, nil
   f:Show()
   self:RenderCard()
   self:PlaceCard()
   if ns.ahOpen then
     self:LoadCardLive()
-    if doSearch then self:SearchInAH(info.searchName) end
+    if doSearch then self:SearchInAH(info.searchName, info.itemID) end
   end
 end
 
@@ -2447,14 +2489,19 @@ function UI:LoadCardLive()
   end
   f.live = { loading = true }
   self:RenderCard()
+  ns.Scanner:DropJobs("card") -- la ficha anterior ya no interesa
   ns.Scanner:FindAuctions({ itemID = info.itemID, species = info.species, suffix = info.suffix, ilvl = info.ilvl,
-    name = info.searchName, itemKey = itemKey }, function(results, isCommodity)
+    name = info.searchName, itemKey = itemKey }, function(results, isCommodity, _, err)
     if f.info ~= info then return end
+    if err then
+      f.live = { failed = true }
+      return UI:RenderCard()
+    end
     local comp, levels, total = {}, {}, 0
     for _, r in ipairs(results or {}) do
       local q = r.qty - (r.ownQty or 0)
       if q > 0 then
-        comp[#comp + 1] = { unit = r.unit, qty = q }
+        comp[#comp + 1] = { unit = r.unit, qty = q, owner = r.owner }
         total = total + q
         local last = levels[#levels]
         if last and last.unit == r.unit then last.qty = last.qty + q
@@ -2463,12 +2510,12 @@ function UI:LoadCardLive()
     end
     local owned = C_Item.GetItemCount(info.itemID, false) or 0
     local pseudo = { key = info.key, itemID = info.itemID, qty = math.max(1, owned),
-      commodity = isCommodity, locs = info.loc and { info.loc } or {} }
+      commodity = isCommodity, single = isCommodity == false, locs = info.loc and { info.loc } or {} }
     local price, pinfo = ns.Seller:OptimalPrice(pseudo, comp, ns.PriceDB:GetStats(info.key))
     f.live = { comp = comp, levels = levels, total = total, price = price, pinfo = pinfo,
       owned = owned, found = results ~= nil }
     UI:RenderCard()
-  end)
+  end, { front = true, tag = "card" })
 end
 
 function UI:RenderCard()
@@ -2564,6 +2611,8 @@ function UI:RenderCard()
     add(GREY .. L["Abre la casa de subastas para ver la competencia y el precio óptimo.|r"])
   elseif not live or live.loading then
     add(GREY .. L["Leyendo subastas actuales...|r"])
+  elseif live.failed then
+    add(ORANGE .. L["La casa de subastas no ha contestado: pulsa 'Ver subastas'.|r"])
   else
     if not live.found or live.total == 0 then
       add(L["|cff6cc4ffVender|r  -  nadie lo vende ahora"])
