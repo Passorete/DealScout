@@ -1707,7 +1707,7 @@ function UI:RefreshCraft()
     local tip = { L["|cff6cc4ffMateriales:|r"] }
     for _, c in ipairs(ev.costs) do
       if c.total then
-        tip[#tip + 1] = string.format("%d x %s: %s (%s)", c.q, ns.ItemName(c.id), M(c.total), c.src)
+        tip[#tip + 1] = string.format("%d x %s: %s (%s)", c.q, ns.ItemName(c.id), M(c.total), L[c.src or "?"])
       else
         tip[#tip + 1] = string.format("%d x %s: %s", c.q, ns.ItemName(c.id), ORANGE .. L["precio desconocido|r"])
       end
@@ -1787,7 +1787,7 @@ function UI:BuildLedger(page)
       .. L[" Los tipos que fallan mucho pasan a exigir más descuento automáticamente."], 1, 1, 1, true)
     for src, c in pairs(ns.History:Calibration()) do
       if src ~= "_total" and c.n > 0 then
-        GameTooltip:AddDoubleLine(src, string.format("%d%% de %d", math.floor(100 * c.hits / c.n + 0.5), c.n), C.dim[1], C.dim[2], C.dim[3], 1, 1, 1)
+        GameTooltip:AddDoubleLine(L[src], string.format(L["%d%% de %d"], math.floor(100 * c.hits / c.n + 0.5), c.n), C.dim[1], C.dim[2], C.dim[3], 1, 1, 1)
       end
     end
     GameTooltip:Show()
@@ -1873,7 +1873,7 @@ function UI:RefreshHistory()
     local tip = {}
     for j = 1, math.min(12, #(sc.top or {})) do
       local d = sc.top[j]
-      tip[#tip + 1] = string.format("%s x%d: %s (%s)", d.n or "?", d.q or 0, M(d.rp or d.p), d.s or "")
+      tip[#tip + 1] = string.format("%s x%d: %s (%s)", d.n or "?", d.q or 0, M(d.rp or d.p), L[(d.s or ""):gsub("%*$", "")])
     end
     data[#data + 1] = {
       ref = sc, icon = best and best.id and C_Item.GetItemIconByID(best.id) or 133784, lines = tip,
@@ -2425,7 +2425,7 @@ function UI:BuildCard()
   search:SetPoint("BOTTOMLEFT", 10, 10)
   local watch = Button(f, L["Vigilar"], 90, 28, function()
     local info = f.info
-    if info then ns.Scanner:AddWatch(info.link or tostring(info.itemID), nil) end
+    if info then ns.Scanner:AddWatch(info.link or tostring(info.itemID), nil, info) end
   end)
   watch:SetPoint("LEFT", search, "RIGHT", 6, 0)
   local refresh = Button(f, L["Ver subastas"], 110, 28, function() UI:LoadCardLive() end)
@@ -2620,7 +2620,7 @@ function UI:RenderCard()
       add(string.format(L["|cff6cc4ffVender|r  -  %d uds a la venta en %d precios"], live.total, #live.levels))
       local parts = {}
       for i = 1, math.min(4, #live.levels) do
-        parts[#parts + 1] = string.format("%d a %s", live.levels[i].qty, M(live.levels[i].unit))
+        parts[#parts + 1] = string.format(L["%d a %s"], live.levels[i].qty, M(live.levels[i].unit))
       end
       add("  " .. table.concat(parts, "   "))
     end

@@ -1092,7 +1092,8 @@ function Sync:SameAH(fac, ah)
 end
 
 function Sync:OnAddonMessage(prefix, text, chatType, sender)
-  if prefix ~= PREFIX then return end
+  -- (con un valor secreto ni siquiera se puede comparar)
+  if Secret(prefix) or prefix ~= PREFIX then return end
   if Secret(text, chatType, sender) then return end
   if type(text) ~= "string" or type(sender) ~= "string" or #text > 255 then return end
   local routeName = chatType == "GUILD" and "guild" or chatType == "CHANNEL" and "realm"
@@ -1107,6 +1108,8 @@ function Sync:OnAddonMessage(prefix, text, chatType, sender)
       realmR.confirmed, realmR.waitEcho, realmR.probeDelay = true, nil, 300
       -- que la hermandad sepa que te llega el canal (así no te manda lo mismo dos veces)
       if first and self.helloAt then self:Hello(true) end
+      -- el canal ha empezado a funcionar después de entrar al juego: pedir ahora los datos que falten
+      if first and self.loginAsked then C_Timer.After(2, function() Sync:Request() end) end
     end
     return
   end
@@ -1199,7 +1202,8 @@ function Sync:OnFull(route, fac, ah, t, body, sender, viaWhisper)
         sp = spper and spper >= 400 and spper <= 2500 and floor(v * spper / 1000 + 0.5) or nil,
         tr = Has(f, F_TRAP2) and 2 or Has(f, F_TRAP1) and 1 or nil,
       }
-      if self:Apply(ah, KeyOf(pk), rep, t, sender) then got = got + 1 end
+      if self:Apply(ah, KeyOf(pk), rep, t, sender) then got = got + 1
+      elseif self:Blocked(sender) then break end -- se le acaba de ignorar: el resto del mensaje tampoco vale
     end
   end
   self:Received(ah, t, got)
@@ -1227,7 +1231,8 @@ function Sync:OnLegacyData(route, fac, ah, t, body, sender)
     local k, v = entry:match("^([^=]+)=([0-9a-z]+)$")
     local key, val = Sync.DecKey(k), D(v)
     if key and val and val > 0 and val < 1e11 then
-      if self:Apply(ah, key, { v = val }, t, sender) then got = got + 1 end
+      if self:Apply(ah, key, { v = val }, t, sender) then got = got + 1
+      elseif self:Blocked(sender) then break end
     end
   end
   self:Received(ah, t, got)
@@ -1420,7 +1425,7 @@ ns.On("PLAYER_ENTERING_WORLD", function()
   end)
   C_Timer.After(20, function() Sync:Hello() end)
   -- pedir datos: por el canal si funciona; si no, por la hermandad
-  C_Timer.After(75, function() Sync:Request() end)
+  C_Timer.After(75, function() Sync.loginAsked = true Sync:Request() end)
 end)
 ns.On("ADDON_RESTRICTION_STATE_CHANGED", function()
   -- al acabar un bloqueo de chat (Midnight), volver a entrar en el canal si hacía falta

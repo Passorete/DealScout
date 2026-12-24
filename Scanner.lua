@@ -1312,14 +1312,21 @@ end
 ------------------------------------------------------------------------
 -- Lista de vigilancia: compra "lo que sea" a tu precio
 ------------------------------------------------------------------------
-function Scanner:AddWatch(input, maxPrice)
+-- info (opcional, desde la ficha): el objeto exacto. Sin enlace, el ID solo no distingue mascotas (todas son la misma
+-- jaula) ni objetos con sufijo. Si ya lo vigilabas, conserva tu precio máximo.
+function Scanner:AddWatch(input, maxPrice, info)
   local key, itemID, species, suffix, ilvl = ns.KeyFromLink(input)
+  if info and info.key then
+    key, itemID, species, suffix, ilvl = info.key, info.itemID, info.species, info.suffix, info.ilvl or ilvl
+    local old = ns.db.watchlist[key]
+    maxPrice = maxPrice or (old and old.maxPrice)
+  end
   if not key then
     itemID = tonumber(input)
     if itemID then key = tostring(itemID) end
   end
   if not key then ns.Print(L["Usa un enlace de objeto (mayús+clic) o un ID de objeto."]) return end
-  local name = ns.LinkName(input) or ns.ItemName(itemID)
+  local name = ns.LinkName(input) or ns.ItemName(itemID, info and info.name)
   ns.db.watchlist[key] = { itemID = itemID, species = species, suffix = suffix, ilvl = ilvl, name = name,
     maxPrice = maxPrice }
   ns.Print(L["Vigilando"], name, maxPrice and (L["hasta "] .. ns.Money(maxPrice)) or L["(por % de mercado)"])

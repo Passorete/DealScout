@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.1 (2026-12-24)
+
+- **Shared prices**: if the realm channel starts working some time after you log in, DealScout now asks for the prices
+  you are missing. Before, it asked only once at login, so without a guild you could get nothing until the next scan.
+- **Shared prices**: when a player is ignored for sending absurd prices, the notice is shown once and the rest of that
+  message is dropped. Also avoids an error while the game locks addon messages (bosses, Mythic+, PvP).
+- **Item card**: "Watch" now watches that exact battle pet or suffixed item, and keeps the maximum price you had set.
+- **Bait drops**: the count of drops not followed when selling was too high; each item now counts once per analysis.
+- A few texts that were still in Spanish are now translated.
+
 ## 1.1.0 (2026-12-23)
 
 - **Right-click search** (Sell and every other list): it now clears the category and filters left in Blizzard's window,

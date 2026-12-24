@@ -304,12 +304,7 @@ function Trap:ForSell(key, list, st)
   if not rec then return nil end
   st = st or ns.PriceDB:GetStats(key)
   table.sort(list, function(x, y) return x.p < y.p end)
-  local trap = Trap.Analyze(list, Trap.Normal(rec, st), Ctx(rec, st, time()))
-  if trap then
-    local t = Store()
-    if t then t.ign = t.ign + 1 end
-  end
-  return trap
+  return Trap.Analyze(list, Trap.Normal(rec, st), Ctx(rec, st, time()))
 end
 
 ------------------------------------------------------------------------

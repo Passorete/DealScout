@@ -1021,3 +1021,6 @@ E["|cff6cc4ffTu última compra:|r %s /u (%s)"] = "|cff6cc4ffYour last purchase:|
 E["El registro cuenta esas unidades como ya vendidas: no limita el precio.|r"] = "The ledger counts those units as already sold: it does not limit the price.|r"
 E["|cffffb35csin respuesta: analiza otra vez|r"] = "|cffffb35cno answer: analyze again|r"
 E["|cffffb35csin respuesta: revisa otra vez|r"] = "|cffffb35cno answer: check again|r"
+E["%d%% de %d"] = "%d%% of %d"
+E["%d a %s"] = "%d at %s"
+E["subasta"] = "auction"
