@@ -639,6 +639,7 @@ function Scanner:SaveDeals(auctions, quick)
   end
   self.restored = self.restored or {}
   self.restored[SavedKey()] = true
+  self.dealsKey = SavedKey()
 end
 
 -- Último escaneo de esta casa de subastas: {t, list, auctions, items, secs}
@@ -650,7 +651,14 @@ end
 function Scanner:RestoreDeals()
   self.restored = self.restored or {}
   local k = SavedKey()
-  if self.restored[k] or #self.deals > 0 or self.fullScanning then return end
+  if self.fullScanning then return end
+  -- la lista es de la otra casa (neutral o de tu facción): ahí esos precios no valen
+  if self.dealsKey and self.dealsKey ~= k then
+    self.deals = {}
+    self.restored[k] = nil
+  end
+  self.dealsKey = k
+  if self.restored[k] or #self.deals > 0 then return end
   self.restored[k] = true
   local saved = ns.realm and ns.realm[k]
   if not saved or not saved.list then return end
@@ -663,6 +671,11 @@ end
 function Scanner:RemoveDeal(deal)
   for i, d in ipairs(self.deals) do
     if d == deal then table.remove(self.deals, i) break end
+  end
+  -- también de la lista guardada: si no, lo comprado o descartado vuelve a salir tras un /reload
+  local saved = self:LastScan()
+  for i, d in ipairs(saved and saved.list or {}) do
+    if d == deal then table.remove(saved.list, i) break end
   end
 end
 
@@ -721,6 +734,7 @@ function Scanner:Next()
   end
   local wait = self:SearchWait()
   if wait > 0 then
+    if self.quickScanning then self.lastActivity = time() end -- esperar el límite de Blizzard no es estar atascado
     if not self.waitingLimit then
       self.waitingLimit = true
       C_Timer.After(wait, function() Scanner.waitingLimit = nil Scanner:Next() end)
@@ -768,6 +782,7 @@ end
 function Scanner:Finish(...)
   local job = current
   current = nil
+  if self.quickScanning then self.lastActivity = time() end -- también avanza con las búsquedas de antes del escaneo
   -- un fallo en quien pidió la búsqueda no puede dejar parada la cola (ni las búsquedas de detrás)
   if job and job.cb then
     local ok, err = pcall(job.cb, ...)
@@ -1010,8 +1025,9 @@ function Scanner:Abort(reason)
   self.fullScanning, self.replicateReady, self.quickScanning, self.phase = false, false, false, nil
   self.scanToken = {} -- invalida los temporizadores de ese escaneo
   self.quick = nil
-  wipe(jobs)
-  current = nil
+  -- solo se tiran las búsquedas de este escaneo: un análisis o la vigilancia que esperaban en la cola siguen
+  self:DropJobs("quick")
+  if current and current.tag == "quick" then current = nil end
   self.lastError = reason
   ns.UI:SetScanProgress(nil)
   local cd = self:FullScanCooldown()
@@ -1019,6 +1035,7 @@ function Scanner:Abort(reason)
     math.floor(cd / 60), cd % 60) or ""
   ns.UI:SetStatus(L["|cffffb35cEscaneo detenido:|r "] .. tostring(reason) .. "." .. tail)
   ns.Print(L["Escaneo detenido: "] .. tostring(reason) .. "." .. tail)
+  self:Next()
 end
 
 -- Vigilante: si un escaneo pasa demasiado tiempo sin avanzar, se desatasca solo
@@ -1086,8 +1103,11 @@ end
 function Scanner:StartQuickScan()
   if not ns.ahOpen then ns.Print(L["Abre la casa de subastas primero."]) return end
   if self.fullScanning or self.quickScanning then ns.Print(L["Ya hay un escaneo en curso."]) return end
-  wipe(jobs)
-  current = nil
+  -- lo que estaba en marcha (vigilancia, análisis de precios, ficha) espera y sigue al terminar de leer la lista
+  if current then
+    table.insert(jobs, 1, current)
+    current = nil
+  end
   self.quickScanning = true
   self.scanNeutral = ns.ahNeutral
   self.scanToken = {}
@@ -1240,13 +1260,14 @@ function Scanner:QuickCandidates()
   q.opps = {}
   if total == 0 then return self:QuickFinish({}, 0) end
   self:Activity("comprobando", 0.6, string.format(L["Comprobando candidatos: 0 / %d"], total))
-  local found, done = {}, 0
+  local found, done, checkedKeys = {}, 0, {}
   local token = self.scanToken
   for _, cnd in ipairs(cands) do
     local key, r = cnd.key, cnd.r
-    self:Search(r.itemKey, function(results)
+    self:Search(r.itemKey, function(results, _, _, err)
       if not Scanner.quickScanning or Scanner.scanToken ~= token then return end
       done = done + 1
+      if not err then checkedKeys[key] = true end
       if results and #results > 0 then
         local k = r.itemKey
         local agg = { itemID = k.itemID, list = {},
@@ -1273,16 +1294,18 @@ function Scanner:QuickCandidates()
         end
       end
       Scanner:Activity("comprobando", 0.6 + 0.4 * done / total, string.format(L["Comprobando candidatos: %d / %d (%d chollos)"], done, total, #found))
-      if done == total then Scanner:QuickFinish(found, total) end
-    end)
+      if done == total then Scanner:QuickFinish(found, total, checkedKeys) end
+    end, { tag = "quick" })
   end
 end
 
-function Scanner:QuickFinish(found, checked)
+-- checkedKeys: objetos que han contestado (los que ya no son un chollo se quitan de la lista)
+function Scanner:QuickFinish(found, checked, checkedKeys)
   local q = self.quick
   local read = q and q.count or 0
   -- juntar con la lista actual (los nuevos sustituyen a los del mismo objeto)
   local byKey = {}
+  for key in pairs(checkedKeys or {}) do byKey[key] = true end
   for _, d in ipairs(found) do byKey[d.key] = true end
   local merged = {}
   for _, d in ipairs(found) do merged[#merged + 1] = d end
@@ -1307,6 +1330,7 @@ function Scanner:QuickFinish(found, checked)
   if ns.Trap then pcall(ns.Trap.AfterScan, ns.Trap) end
   ns.UI:RefreshDeals()
   ns.Track("ScanDone", "quick", time() - (self.scanStart or time()), nil, read, #found, { checked = checked })
+  self:Next() -- lo que esperaba en la cola
 end
 
 ------------------------------------------------------------------------
@@ -1346,6 +1370,7 @@ function Scanner:ScanWatchlist()
   for key, e in pairs(ns.db.watchlist) do entries[#entries + 1] = { key = key, e = e } end
   if #entries == 0 then ns.Print(L["La lista de vigilancia está vacía."]) return end
   self.watchScanning = true
+  self:PrepareBudget() -- con el oro que llevas ahora, no con el del último escaneo
   local found, done = 0, 0
   local s = ns.settings
   local craft
