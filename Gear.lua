@@ -271,7 +271,7 @@ function Gear:Add(agg, link, name, x, i)
 end
 
 function Gear:Begin()
-  self.waiting = { i = {}, agg = {}, x = {} }
+  self.waiting = self.On() and { i = {}, agg = {}, x = {} } or nil
 end
 
 -- (dentro de la tarea del escaneo) El juego no tiene en memoria todos los objetos: sin cargar no se sabe su nivel, su

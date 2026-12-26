@@ -116,7 +116,7 @@ function Scanner:ProcessFullScan()
   Scanner:PrepareBudget()
   Scanner.cut = {} -- lo que quite el filtro, con su motivo
   local byStats = ns.Gear.On()
-  if byStats then ns.Gear:Begin() end
+  ns.Gear:Begin()
   -- Tiempo que le queda a cada subasta: sirve para no contar como venta lo que caduca.
   -- Si el cliente no lo ofrece (o falla), se mide igual descontando lo que caduca de media.
   local TL = C_AuctionHouse.GetReplicateItemTimeLeft
