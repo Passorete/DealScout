@@ -37,6 +37,7 @@ ns.defaults = {
   neutralCut    = 0.15,    -- comisión de la casa neutral (Forever: Gadgetzan, Bahía del Botín, Vista Eterna)
   alertSound    = true,
   autoShow      = true,
+  autoScan      = true,    -- escaneo completo al abrir la casa de subastas (si ya han pasado los 15 min)
   craftDeals    = true,    -- buscar materiales baratos para tus recetas
   craftMargin   = 0.15,    -- margen mínimo al comprar materiales para fabricar
   minMargin     = 0.20,    -- margen mínimo REAL (tras comisión y rebajar al muro) para dar un chollo
@@ -842,6 +843,7 @@ ns.On("AUCTION_HOUSE_SHOW", function()
   end
   ns.ahNeutral = neutral
   if ns.UI then ns.UI:OnAHShow() end
+  ns.Scanner:AutoScan()
 end)
 ns.On("AUCTION_HOUSE_CLOSED", function()
   ns.ahOpen = false
@@ -911,7 +913,7 @@ SlashCmdList.DEALSCOUT = function(msg)
   local ALIAS = { escanear = "scan", datos = "stats", estadisticas = "stats", ["estadísticas"] = "stats",
     informe = "report", log = "report", logs = "report", vigilar = "watch", valor = "value", piel = "skin",
     estilo = "skin", trampas = "traps", trampa = "traps", compartir = "share", sync = "share",
-    recetas = "recipes", patrimonio = "wealth", centrar = "center", minimapa = "minimap", ayuda = "help" }
+    recetas = "recipes", patrimonio = "wealth", centrar = "center", mercado = "market", buscar = "market", search = "market", minimapa = "minimap", ayuda = "help" }
   cmd = ALIAS[cmd] or cmd
   if cmd == "" then
     ns.UI:Toggle()
@@ -957,6 +959,8 @@ SlashCmdList.DEALSCOUT = function(msg)
     ns.UI:Build()
     ns.UI.frame:Show()
     ns.UI:ShowTab("wealth")
+  elseif cmd == "market" then
+    ns.UI:OpenMarket(ns.LinkName(rest) or rest)
   elseif cmd == "center" then
     -- la ventana vuelve al centro (y otra vez junto a la casa de subastas al abrirla)
     ns.db.framePos = nil
@@ -980,6 +984,7 @@ SlashCmdList.DEALSCOUT = function(msg)
     ns.Print(L["/dealscout watch [enlace] [precio] - añadir a la lista de vigilancia"])
     ns.Print(L["/dealscout value [enlace] - valor de mercado de un objeto"])
     ns.Print(L["/dealscout neutral on|off|auto - forzar casa neutral (15%) o de facción (5%)"])
+    ns.Print(L["/dealscout market [nombre] - buscar en el mercado sin ir a la casa de subastas"])
     ns.Print(L["/dealscout wealth - tu riqueza total y su evolución"])
     ns.Print(L["/dealscout recipes - diagnóstico de tus recetas (por qué falta alguna)"])
     ns.Print(L["/dealscout traps [on|off|buy on|off|forget] - bajadas de precio trampa activas y quién las hace"])

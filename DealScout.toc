@@ -9,7 +9,7 @@
 ## X-License: GPL-3.0-or-later
 ## X-Curse-Project-ID: 1893910
 ## X-Website: https://github.com/Passorete/DealScout
-## Version: 1.1.2
+## Version: 1.2.0
 ## Category: Auction House
 ## SavedVariables: DealScoutDB, ChoyosDB
 ## IconTexture: Interface\AddOns\DealScout\Media\logo
@@ -32,5 +32,6 @@ Portfolio.lua
 Wealth.lua
 Mail.lua
 Sync.lua
+Market.lua
 Skin.lua
 UI.lua

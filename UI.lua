@@ -439,10 +439,11 @@ local function FitColumns(columns, nameCol, width)
 end
 
 local HEAD_H = 26
-local function CreateList(parent, columns, onClick, hint, nameCol)
+-- width: ancho de la lista si no ocupa toda la página
+local function CreateList(parent, columns, onClick, hint, nameCol, width)
   local list = Panel(parent, true)
   list.columns, list.onClick, list.hint, list.nameCol = columns, onClick, hint, nameCol or 1
-  FitColumns(columns, list.nameCol, PAGE_W)
+  FitColumns(columns, list.nameCol, width or PAGE_W)
 
   local head = CreateFrame("Frame", nil, list)
   head:SetPoint("TOPLEFT", 1, -1)
@@ -577,6 +578,7 @@ end
 -- Menú lateral: grupos y páginas { id, nombre, explicación corta }
 local NAV = {
   { label = L["Comprar"], pages = {
+    { "market", L["Mercado"], L["Busca cualquier objeto en el último análisis, sin ir a la casa de subastas"] },
     { "deals", L["Chollos"], L["Lo que está más barato de lo que vale"] },
     { "watch", L["Vigilancia"], L["Objetos que buscas, con tu precio máximo"] },
     { "invest", L["Invertir"], L["El mejor reparto de tu oro"] } } },
@@ -703,7 +705,7 @@ local function NavButton(parent, id, label)
       St.Paint(self.badge.bg, col or C.primary)
     end
   end
-  b:SetScript("OnClick", function() UI:ShowTab(id) end)
+  b:SetScript("OnClick", function() UI.tabChosen = true UI:ShowTab(id) end)
   b:SetScript("OnEnter", function(self)
     if not ns.settings.compactNav then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -845,7 +847,7 @@ function UI:Build()
   -- Páginas
   self.pages = {}
   local builders = {
-    deals = self.BuildDeals, watch = self.BuildWatch, invest = self.BuildInvest, sell = self.BuildSell,
+    market = self.BuildMarket, deals = self.BuildDeals, watch = self.BuildWatch, invest = self.BuildInvest, sell = self.BuildSell,
     owned = self.BuildOwned, craft = self.BuildCraft, ledger = self.BuildLedger, history = self.BuildHistory,
     wealth = self.BuildWealth, settings = self.BuildSettings,
   }
@@ -860,7 +862,10 @@ function UI:Build()
   self:ApplyNav()
 
   -- también con la ventana cerrada mientras estás en la subasta: así avisa cuando el escaneo completo está listo
-  C_Timer.NewTicker(1, function() if f:IsShown() or ns.ahOpen then UI:UpdateHeader() end end)
+  C_Timer.NewTicker(1, function()
+    if f:IsShown() or ns.ahOpen then UI:UpdateHeader() end
+    if f:IsShown() and UI.activeTab == "market" then UI:MarketTick() end
+  end)
   self:ShowTab(self.activeTab)
 end
 
@@ -914,6 +919,7 @@ function UI:ShowTab(id)
   self:UpdateBadges()
   self:UpdateHeader()
   if id == "deals" then self:RefreshDeals() self:RefreshBuyPanel()
+  elseif id == "market" then self:RefreshMarket()
   elseif id == "watch" then self:RefreshWatch()
   elseif id == "invest" then self:RefreshInvest(true)
   elseif id == "sell" then if ns.ahOpen then ns.Seller:ScanBags() else self:RefreshSell() end
@@ -934,7 +940,14 @@ function UI:Toggle()
       " (" .. Ago(t) .. ").") or L["Casa de subastas cerrada. Ábrela para hacer tu primer escaneo."])
   end
   self.frame:SetShown(not self.frame:IsShown())
-  if self.frame:IsShown() then self:ShowTab(self.activeTab) end
+  if self.frame:IsShown() then self:ShowTab(self:StartTab()) end
+end
+
+-- Página al abrir: la última que elegiste; si aún no has elegido ninguna, Mercado fuera de la casa de subastas y
+-- Chollos dentro
+function UI:StartTab()
+  if self.tabChosen then return self.activeTab end
+  return ns.ahOpen and "deals" or "market"
 end
 
 function UI:OnAHShow()
@@ -953,7 +966,7 @@ function UI:OnAHShow()
     self.frame:Show()
   end
   self:SetStatus(L["Casa "] .. ns.AHLabel() .. L[". Pulsa 'Escanear mercado' para leer todas las subastas."])
-  self:ShowTab(self.activeTab)
+  self:ShowTab(self:StartTab())
 end
 
 function UI:OnAHHide()
@@ -1193,6 +1206,259 @@ function UI:RefreshBuyPanel()
 end
 
 ------------------------------------------------------------------------
+-- COMPRAR > Mercado: buscar en lo guardado, como en la casa de subastas pero desde cualquier sitio (Market.lua)
+------------------------------------------------------------------------
+-- Caja que admite objetos: arrastrados o con mayús+clic mientras escribes en ella. text(enlace) = lo que se escribe
+-- (por defecto, el propio enlace)
+local function AcceptLinks(box, text)
+  local function put(link) box:SetText(text and text(link) or link) end
+  local function grab()
+    local kind, _, link = GetCursorInfo()
+    if kind == "item" and link then put(link) ClearCursor() end
+  end
+  box:SetScript("OnReceiveDrag", grab)
+  box:SetScript("OnMouseDown", grab)
+  local function insertLink(link)
+    if link and box:HasFocus() then put(link) end
+  end
+  if ChatEdit_InsertLink then hooksecurefunc("ChatEdit_InsertLink", insertLink) end
+  if ChatFrameUtil and ChatFrameUtil.InsertLink then hooksecurefunc(ChatFrameUtil, "InsertLink", insertLink) end
+end
+
+local CAT_W, CAT_H = 150, 22
+-- Orden de las categorías (como la ventana de Blizzard); las que no estén aquí van detrás
+local CLASS_ORDER = { [2] = 1, [4] = 2, [1] = 3, [3] = 4, [8] = 5, [0] = 6, [16] = 7, [7] = 8, [9] = 9, [19] = 10,
+  [17] = 11, [12] = 12, [15] = 13 }
+
+function UI:BuildMarket(page)
+  self.market = { src = nil, gone = false, open = false }
+  local tb = Toolbar(page)
+  local box = EditBox(tb, 300)
+  box:SetPoint("LEFT")
+  box:SetTextInsets(24, 6, 0, 0)
+  local glass = St.Icon(box, "search", 13, C.faint)
+  glass:SetPoint("LEFT", 7, 0)
+  local hint = Label(box, L["Nombre del objeto..."], "hint")
+  hint:SetPoint("LEFT", 24, 0)
+  AcceptLinks(box, ns.LinkName)
+  box:SetScript("OnTextChanged", function(self)
+    hint:SetShown((self:GetText() or "") == "")
+    -- se busca al dejar de escribir un momento
+    local token = {}
+    UI.marketToken = token
+    C_Timer.After(0.25, function() if UI.marketToken == token then UI:RefreshMarket() end end)
+  end)
+  box:SetScript("OnEnterPressed", function(self) self:ClearFocus() UI:RefreshMarket() end)
+  self.marketBox = box
+  local clear = Button(tb, L["Limpiar"], 74, 24, function()
+    local m = UI.market
+    m.class, m.sub, m.open = nil, nil, false
+    box:SetText("")
+    box:ClearFocus()
+    UI:RefreshMarket()
+  end, "ghost")
+  clear:SetPoint("LEFT", box, "RIGHT", 6, 0)
+  self.marketSeg = Segmented(tb, { { "all", L["Todo"] }, { "own", L["Mis escaneos"] }, { "shared", L["Compartido"] } }, function(id)
+    UI.market.src = id ~= "all" and id or nil
+    UI:RefreshMarket()
+  end, 100)
+  self.marketSeg:SetPoint("RIGHT")
+
+  self.marketInfo = Label(page, "", "small", C.dim)
+  self.marketInfo:SetPoint("TOPLEFT", 0, -38)
+  self.marketInfo:SetPoint("RIGHT", page, "RIGHT", -240, 0)
+  self.marketInfo:SetWordWrap(false)
+  local gone = Switch(page, function(self)
+    UI.market.gone = self:GetChecked()
+    UI:RefreshMarket()
+  end)
+  gone:SetPoint("TOPRIGHT", 0, -35)
+  self.marketGone = gone
+  local gl = Label(page, L["Incluir lo que ya no está a la venta"], "small", C.dim)
+  gl:SetPoint("RIGHT", gone, "LEFT", -8, 0)
+
+  -- Categorías
+  local cats = Panel(page, true)
+  cats:SetPoint("TOPLEFT", 0, -60)
+  cats:SetPoint("BOTTOMLEFT")
+  cats:SetWidth(CAT_W)
+  local cbox = CreateFrame("Frame", nil, cats, "WowScrollBoxList")
+  cbox:SetPoint("TOPLEFT", 1, -3)
+  cbox:SetPoint("BOTTOMRIGHT", -14, 3)
+  local bar = CreateFrame("EventFrame", nil, cats, "MinimalScrollBar")
+  bar:SetPoint("TOPLEFT", cbox, "TOPRIGHT", 2, -2)
+  bar:SetPoint("BOTTOMLEFT", cbox, "BOTTOMRIGHT", 2, 2)
+  local view = CreateScrollBoxListLinearView()
+  view:SetElementExtent(CAT_H)
+  view:SetElementInitializer("Button", function(row, d)
+    if not row.label then
+      row:SetHeight(CAT_H)
+      row.sel = St.Fill(row, C.active, "BORDER", 0)
+      St.Fill(row, { 1, 1, 1, 0.06 }, "HIGHLIGHT", 0)
+      row.count = Label(row, "", "hint")
+      row.count:SetPoint("RIGHT", -4, 0)
+      row.count:SetJustifyH("RIGHT")
+      row.label = Label(row, "", "small")
+      row.label:SetWordWrap(false)
+      row:SetScript("OnClick", function(self) UI:PickCategory(self.data) end)
+    end
+    row.data = d
+    row.label:ClearAllPoints()
+    row.label:SetPoint("LEFT", d.sub and 20 or 8, 0)
+    row.label:SetPoint("RIGHT", row.count, "LEFT", -4, 0)
+    row.label:SetText(d.name)
+    row.count:SetText(tostring(d.n))
+    local c = d.on and C.text or C.dim
+    row.label:SetTextColor(c[1], c[2], c[3])
+    row.sel:SetShown(d.on)
+  end)
+  ScrollUtil.InitScrollBoxListWithScrollBar(cbox, bar, view)
+  self.marketCats = cbox
+
+  self.marketList = CreateList(page, {
+    { t = L["Objeto"], w = 190 }, { t = L["Más barato"], w = 88, j = "RIGHT" }, { t = L["Cant."], w = 48, j = "RIGHT" },
+    { t = L["Mercado"], w = 88, j = "RIGHT" }, { t = L["Ventas/día"], w = 62, j = "RIGHT" },
+    { t = L["Visto"], w = 72, j = "RIGHT" }, { t = L["De"], w = 36 },
+  }, function(r)
+    UI:ShowItemCard(UI:MarketCard(r), false)
+  end, L["Clic: historial y análisis  -  Clic derecho: además, buscarlo en la subasta"], 1, PAGE_W - CAT_W - 8)
+  self.marketList.search:Hide() -- ya está el buscador de arriba
+  self.marketList:SetPoint("TOPLEFT", CAT_W + 8, -60)
+  self.marketList:SetPoint("BOTTOMRIGHT")
+end
+
+function UI:PickCategory(d)
+  local m = self.market
+  if d.sub then
+    m.sub = m.sub ~= d.sub and d.sub or nil
+  elseif not d.class then
+    m.class, m.sub, m.open = nil, nil, false
+  elseif m.class == d.class and not m.sub then
+    m.open = not m.open -- otro clic en la misma: plegar o desplegar sus subcategorías
+  else
+    m.class, m.sub, m.open = d.class, nil, true
+  end
+  self:RefreshMarket()
+end
+
+function UI:MarketCard(r)
+  local e = r.e
+  return { itemID = e.itemID, key = e.key, name = e.name, species = e.species, suffix = e.suffix, ilvl = e.ilvl,
+    src = self.market.src }
+end
+
+-- Fila de la lista (Market.lua la pide para cada objeto encontrado, poco a poco)
+function UI:MarketRow(r)
+  local e, last, st = r.e, r.last, r.st or {}
+  local bait = last.min and st.mv and last.min > st.mv * ns.PriceDB.BAIT_X
+  local lines = {
+    string.format(L["Visto por última vez: %s (%s)"], Ago(math.min(last.t, time())),
+      last.shared and L["escaneo de otro jugador"] or L["tu escaneo"]),
+    string.format(L["%d uds a la venta desde %s /u"], last.qty or 0, M(last.min)),
+  }
+  if st.mv then
+    lines[#lines + 1] = string.format(L["Valor de mercado: %s  -  %d días de datos"], M(st.mv), st.days or 0) ..
+      ((st.shared or 0) > 0 and (GREY .. string.format(L["  (%d de otros jugadores)"], st.shared) .. "|r") or "")
+    lines[#lines + 1] = L["Tendencia: "] .. Trend(st.trend)
+  end
+  if bait then
+    lines[#lines + 1] = "|cffc48cff" .. L["Solo queda a más de 2,5 veces lo normal (suele ser para bots): ese precio no cuenta."] .. "|r"
+  end
+  r.row = {
+    ref = r, itemID = e.itemID, lines = lines, card = self:MarketCard(r),
+    icon = e.species and C_PetJournal and C_PetJournal.GetPetInfoBySpeciesID
+      and select(2, C_PetJournal.GetPetInfoBySpeciesID(e.species)) or nil,
+    sv = { r.sort, last.min or 0, last.qty or 0, st.mv or 0, st.vel or -1, last.t, last.shared and 1 or 0 },
+    cols = { (e.name or ns.ItemName(e.itemID)) .. (e.ilvl and (GREY .. " (" .. e.ilvl .. ")|r") or ""),
+      bait and ("|cffc48cff" .. M(last.min) .. "|r") or M(last.min), tostring(last.qty or "-"), M(st.mv), Vel(st.vel),
+      Ago(math.min(last.t, time())), last.shared and L["|cff6cc4ffotros|r"] or L["ti"] },
+  }
+end
+
+function UI:RefreshMarket()
+  if not self.marketList then return end
+  local m = self.market
+  self.marketToken, self.marketDirty = nil, false
+  self.marketRev, self.marketAt = ns.PriceDB.rev, GetTime()
+  self.marketSeg:SetActive(m.src or "all")
+  self:MarketStatus()
+  ns.Market:Query({ text = self.marketBox:GetText(), src = m.src, gone = m.gone, class = m.class, sub = m.sub,
+    each = function(r) UI:MarketRow(r) end }, function(res)
+    local rows = {}
+    for i, r in ipairs(res.rows) do rows[i] = r.row end
+    UI.marketRes = res
+    UI:MarketCategories(res)
+    local empty
+    if res.total > 0 then empty = L["Nada coincide con la búsqueda."]
+    elseif m.src == "own" then empty = L["Aún no tienes escaneos tuyos. Se hace uno solo al abrir la casa de subastas."]
+    elseif m.src == "shared" then empty = L["Aún no ha llegado nada de otros jugadores. Se pide solo al entrar al juego: hace falta que haya alguien conectado con un escaneo de las últimas 24 h."]
+    else empty = L["Aún no hay datos del mercado. Llegan solos si hay otros jugadores con DealScout conectados, o abre la casa de subastas una vez."] end
+    UI.marketList:SetData(rows, empty)
+    UI:MarketStatus()
+  end)
+end
+
+function UI:MarketCategories(res)
+  local m, list = self.market, {}
+  local total, classes = 0, {}
+  for class, c in pairs(res.classes) do
+    total = total + c.n
+    classes[#classes + 1] = class
+  end
+  -- la elegida sigue a la vista aunque la búsqueda no encuentre nada en ella
+  if m.class and not res.classes[m.class] then classes[#classes + 1] = m.class end
+  table.sort(classes, function(a, b)
+    local x, y = CLASS_ORDER[a] or 100 + a, CLASS_ORDER[b] or 100 + b
+    return x < y
+  end)
+  list[1] = { name = L["Todas"], n = total, on = m.class == nil }
+  for _, class in ipairs(classes) do
+    local c = res.classes[class] or { n = 0, subs = {} }
+    list[#list + 1] = { class = class, name = ns.Market.ClassName(class) or tostring(class), n = c.n,
+      on = m.class == class and not m.sub }
+    if m.class == class and m.open then
+      local subs = {}
+      for sub, n in pairs(c.subs) do
+        subs[#subs + 1] = { class = class, sub = sub, n = n, on = m.sub == sub,
+          name = ns.Market.ClassName(class, sub) or tostring(sub) }
+      end
+      table.sort(subs, function(a, b) return a.sub < b.sub end)
+      for _, s in ipairs(subs) do list[#list + 1] = s end
+    end
+  end
+  self.marketCats:SetDataProvider(CreateDataProvider(list), ScrollBoxConstants.RetainScrollPosition)
+end
+
+-- De cuándo son los datos y cómo va la descarga
+function UI:MarketStatus()
+  local own, shared, state = ns.Sync:MarketInfo()
+  local parts = {}
+  if self.marketRes then parts[1] = string.format(L["%d objetos"], #self.marketRes.rows) end
+  parts[#parts + 1] = L["Tu escaneo: "] .. (own and Ago(math.min(own, time())) or L["ninguno"])
+  parts[#parts + 1] = L["Compartido: "] .. (shared and Ago(math.min(shared, time())) or L["ninguno"])
+  if state == "getting" then parts[#parts + 1] = "|cff6cc4ff" .. L["descargando de otros jugadores..."] .. "|r"
+  elseif state == "asking" then parts[#parts + 1] = "|cff6cc4ff" .. L["pidiendo el último escaneo..."] .. "|r" end
+  local names = ns.Market:NamesPending()
+  if names > 0 then parts[#parts + 1] = string.format(L["cargando %d nombres"], names) end
+  self.marketInfo:SetText(table.concat(parts, "  -  "))
+end
+
+-- Cada segundo con la página a la vista: rehace la lista si han llegado precios o nombres (como mucho cada 3 s)
+function UI:MarketTick()
+  self:MarketStatus()
+  if ns.Market.task or GetTime() - (self.marketAt or 0) < 3 then return end
+  if self.marketDirty or self.marketRev ~= ns.PriceDB.rev then self:RefreshMarket() end
+end
+
+function UI:OpenMarket(text)
+  self:Build()
+  self.frame:Show()
+  self.tabChosen = true
+  self.marketBox:SetText(text or "")
+  self:ShowTab("market")
+end
+
+------------------------------------------------------------------------
 -- COMPRAR > Vigilancia
 ------------------------------------------------------------------------
 function UI:BuildWatch(page)
@@ -1201,12 +1467,7 @@ function UI:BuildWatch(page)
   l1:SetPoint("LEFT")
   local item = EditBox(tb, 260)
   item:SetPoint("LEFT", l1, "RIGHT", 8, 0)
-  local function grab(self)
-    local kind, _, link = GetCursorInfo()
-    if kind == "item" and link then self:SetText(link) ClearCursor() end
-  end
-  item:SetScript("OnReceiveDrag", grab)
-  item:SetScript("OnMouseDown", grab)
+  AcceptLinks(item)
   local l2 = Label(tb, L["Precio máx /u"], "label")
   l2:SetPoint("LEFT", item, "RIGHT", 14, 0)
   local price
@@ -1225,12 +1486,6 @@ function UI:BuildWatch(page)
   local hint = Label(page, L["Mayús+clic o arrastra un objeto. Precio en oro, plata y cobre; vacío = usa el % de chollo de Ajustes."],
     "hint")
   hint:SetPoint("TOPLEFT", 0, -34)
-
-  local function insertLink(text)
-    if text and item:HasFocus() then item:SetText(text) return true end
-  end
-  if ChatEdit_InsertLink then hooksecurefunc("ChatEdit_InsertLink", insertLink) end
-  if ChatFrameUtil and ChatFrameUtil.InsertLink then hooksecurefunc(ChatFrameUtil, "InsertLink", insertLink) end
 
   self.watchList = CreateList(page, {
     { t = L["Objeto"], w = 260 }, { t = L["Precio máx"], w = 120, j = "RIGHT" },
@@ -2016,6 +2271,8 @@ local SETTINGS = {
     onChange = function() UI:ApplyNav() end },
   { key = "skinAH", kind = "bool", label = L["Estilo de DealScout en la casa de subastas"],
     help = L["Al desactivarlo hace falta /reload."], onChange = function(v) if v and ns.ahOpen then ns.Skin:Apply() end end },
+  { key = "autoScan", kind = "bool", label = L["Escanear el mercado al abrir la casa de subastas"],
+    help = L["Escaneo completo automático si ya han pasado los 15 min que pone Blizzard. Actualiza tus precios y los comparte."] },
   { key = "autoShow", kind = "bool", label = L["Abrir DealScout con la casa de subastas"] },
   { key = "showMinimap", kind = "bool", label = L["Botón en el minimapa"],
     onChange = function() UI:UpdateMinimapButton() end },
@@ -2264,6 +2521,7 @@ function UI:RefreshAll()
   if self.frame and self.frame:IsShown() then
     local t = self.activeTab
     if t == "deals" then self:RefreshDeals()
+    elseif t == "market" then self.marketDirty = true -- (llegan nombres de objetos: se agrupan en MarketTick)
     elseif t == "watch" then self:RefreshWatch()
     elseif t == "invest" then self:RefreshInvest()
     elseif t == "sell" then self:RefreshSell()
@@ -2533,9 +2791,11 @@ function UI:RenderCard()
   local nc = info.itemID and QualityColor(info.itemID) or C.text
   f.name:SetText(info.display or "?")
   f.name:SetTextColor(nc[1], nc[2], nc[3])
-  f.sub:SetText(L["Casa "] .. ns.AHLabel())
+  -- info.src: abierta desde Mercado mirando solo lo tuyo o solo lo compartido
+  f.sub:SetText(L["Casa "] .. ns.AHLabel() .. (info.src == "own" and L["  -  solo tus escaneos"]
+    or info.src == "shared" and L["  -  solo lo compartido"] or ""))
 
-  local st = ns.PriceDB:GetStats(info.key)
+  local st = ns.PriceDB:GetStats(info.key, info.src)
   f.tiles.mv:Set(M(st and st.mv))
   f.tiles.vel:Set(Vel(st and st.vel))
   f.tiles.trend:Set(Trend(st and st.trend))

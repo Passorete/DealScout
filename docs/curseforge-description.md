@@ -37,6 +37,8 @@ Every purchase, posting and cancellation is **one click of yours**. DealScout ne
 
 ## Features
 
+- **Market:** search the latest scan by name or category from anywhere, no trip to the Auction House needed. Use your own
+  history, the one shared by other players, or both.
 - **Deals:** full scan (once every 15 minutes, a Blizzard limit) and an unlimited quick scan.
 - **Watchlist:** shift+click any item, set your max price, and it shows up whenever it is cheaper.
 - **Invest:** enter a budget, pick a strategy (Safe, Balanced, Max profit, Fast, Craft) and DealScout spreads

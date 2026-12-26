@@ -104,7 +104,8 @@ end
 -- Iconos (hoja de 4x4 en Media/icons.tga; el orden es el de tools/make_media.py)
 ------------------------------------------------------------------------
 S.ICONS = { deals = 0, watch = 1, invest = 2, sell = 3, owned = 4, craft = 5, ledger = 6, wealth = 7,
-  history = 8, settings = 9, close = 10, search = 11, up = 12, down = 13, check = 14, menu = 15 }
+  history = 8, settings = 9, close = 10, search = 11, up = 12, down = 13, check = 14, menu = 15,
+  market = 11 }
 
 function S.SetIcon(t, name, c)
   local i = S.ICONS[name] or 0
