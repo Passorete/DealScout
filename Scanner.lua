@@ -104,7 +104,7 @@ function Scanner:ProcessFullScan()
   local num = C_AuctionHouse.GetNumReplicateItems() or 0
   if num == 0 then return self:Abort(L["el servidor devolvió 0 subastas"]) end
   local me = UnitName("player")
-  local data = {}
+  local data, extra = {}, {}
   local watch = ns.db.watchlist
   local s = ns.settings
   local gearCache = {}
@@ -139,9 +139,14 @@ function Scanner:ProcessFullScan()
 
   -- Una subasta (si algo raro falla, se salta esa y se sigue)
   local function ReadOne(i)
-    local name, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, _, _, itemID =
+    local name, _, count, _, _, _, _, minBid, _, buyout, bidAmount, _, _, owner, _, _, itemID =
       C_AuctionHouse.GetReplicateItemInfo(i)
-    if not (itemID and buyout and buyout > 0 and count and count > 0 and owner ~= me) then return end
+    if not (itemID and count and count > 0) then return end
+    -- Las tuyas y las que solo admiten puja no dicen a cuánto se puede comprar o vender: se apuntan aparte (página
+    -- Mercado) y no cuentan para el precio normal, los chollos ni las ventas
+    local mine, fixed = owner == me, buyout and buyout > 0
+    local bid = math.max(tonumber(bidAmount) or 0, tonumber(minBid) or 0)
+    if not fixed and bid <= 0 then return end
     local link
     -- Mascotas y equipo (sufijos aleatorios "del oso"...) necesitan el enlace
     if itemID == PET_CAGE or gearCache[itemID] ~= false then
@@ -150,6 +155,18 @@ function Scanner:ProcessFullScan()
     end
     if itemID == PET_CAGE and not link then return end
     local key, species, suffix, ilvl = ns.KeyFor(itemID, link)
+    if mine or not fixed then
+      local x = extra[key]
+      if not x then
+        x = { nm = (suffix and ns.LinkName(link)) or ns.CleanName(name) }
+        extra[key] = x
+      end
+      local k = mine and "m" or "b"
+      local p = math.floor((fixed and buyout or bid) / count)
+      x[k .. "n"], x[k .. "q"] = (x[k .. "n"] or 0) + 1, (x[k .. "q"] or 0) + count
+      x[k .. "p"] = math.min(x[k .. "p"] or p, p)
+      return
+    end
     local agg = data[key]
     if not agg then
       agg = { list = {}, itemID = itemID, species = species, suffix = suffix, ilvl = ilvl,
@@ -273,6 +290,7 @@ function Scanner:ProcessFullScan()
     ns.PriceDB:StoreScan(data, function(k)
       Activity("guardando", 0.88 + 0.12 * k / math.max(1, distinct), string.format(L["Guardando precios: %d / %d"], k, distinct))
     end)
+    ns.PriceDB:StoreExtra(extra)
     -- compartir los precios de este escaneo con otros jugadores (Sync.lua; se manda poco a poco)
     if ns.Sync then pcall(ns.Sync.OnFullScan, ns.Sync, data) end
 
@@ -295,6 +313,8 @@ function Scanner:ProcessFullScan()
     ns.UI:RefreshDeals()
     ns.Track("ScanDone", "full", time() - (Scanner.scanStart or time()), num, distinct, #Scanner.deals,
       { errors = errors, tl = Scanner.timeLeftKnown, velKnown = Scanner.velKnownCount })
+    -- con los precios recién guardados, mirar también en cuáles de tus subastas te han rebajado
+    ns.Seller:QueryOwned(true)
   end, function(err)
     local msg = tostring(err)
     Scanner:Abort(msg:match(ABORT .. "(.*)$") or (L["error inesperado: "] .. msg))
@@ -822,7 +842,10 @@ function Scanner:Enqueue(job)
     while jobs[i] and jobs[i].front do i = i + 1 end
     table.insert(jobs, i, job)
   else
-    jobs[#jobs + 1] = job
+    -- lo que has pedido tú va antes que lo que DealScout mira por su cuenta (low)
+    local i = #jobs + 1
+    while not job.low and jobs[i - 1] and jobs[i - 1].low do i = i - 1 end
+    table.insert(jobs, i, job)
   end
   self:Next()
 end
@@ -1071,9 +1094,10 @@ ns.On("ITEM_SEARCH_RESULTS_UPDATED", function(itemKey)
   end
 end)
 
--- opts (opcional): { front = true, tag = "..." } (ver Enqueue)
+-- opts (opcional): { front = true, low = true, tag = "..." } (ver Enqueue)
 function Scanner:Search(itemKey, cb, opts)
-  self:Enqueue({ kind = "search", itemKey = itemKey, cb = cb, front = opts and opts.front, tag = opts and opts.tag })
+  self:Enqueue({ kind = "search", itemKey = itemKey, cb = cb, front = opts and opts.front, tag = opts and opts.tag,
+    low = opts and opts.low })
 end
 
 function Scanner:Browse(text, cb, opts)

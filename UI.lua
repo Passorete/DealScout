@@ -1376,7 +1376,7 @@ function UI:BuildMarket(page)
   self.marketCats = cbox
 
   self.marketList = CreateList(page, {
-    { t = L["Objeto"], w = 190 }, { t = L["Más barato"], w = 88, j = "RIGHT" }, { t = L["Cant."], w = 48, j = "RIGHT" },
+    { t = L["Objeto"], w = 190 }, { t = L["Más barato"], w = 106, j = "RIGHT" }, { t = L["Cant."], w = 48, j = "RIGHT" },
     { t = L["Mercado"], w = 88, j = "RIGHT" }, { t = L["Ventas/día"], w = 62, j = "RIGHT" },
     { t = L["Visto"], w = 72, j = "RIGHT" }, { t = L["De"], w = 36 },
   }, function(r)
@@ -1409,13 +1409,26 @@ end
 
 -- Fila de la lista (Market.lua la pide para cada objeto encontrado, poco a poco)
 function UI:MarketRow(r)
-  local e, last, st = r.e, r.last, r.st or {}
-  local bait = last.min and st.mv and last.min > st.mv * ns.PriceDB.BAIT_X
+  local e, last, st, x = r.e, r.last, r.st or {}, r.x
+  local min, qty = last.min, last.qty or 0
+  local onlyBid = r.only and not x.mp
+  -- las tuyas y las de puja son del último escaneo: se suman si lo que se ve es de ese escaneo, no de otro jugador
+  if x and not last.shared then
+    qty = qty + (x.bq or 0) + (x.mq or 0)
+    if x.mp then min = math.min(min or x.mp, x.mp) end
+  end
+  local bait = not onlyBid and last.min and st.mv and last.min > st.mv * ns.PriceDB.BAIT_X
   local lines = {
     string.format(L["Visto por última vez: %s (%s)"], Ago(math.min(last.t, time())),
       last.shared and L["escaneo de otro jugador"] or L["tu escaneo"]),
-    string.format(L["%d uds a la venta desde %s /u"], last.qty or 0, M(last.min)),
   }
+  if not r.only then lines[2] = string.format(L["%d uds a la venta desde %s /u"], last.qty or 0, M(last.min)) end
+  if x and x.bn then
+    lines[#lines + 1] = string.format(L["Solo con puja: %d uds en %d subastas, desde %s /u"], x.bq, x.bn, M(x.bp))
+  end
+  if x and x.mn then
+    lines[#lines + 1] = string.format(L["Tuyas: %d uds en %d subastas, desde %s /u"], x.mq, x.mn, M(x.mp))
+  end
   if st.mv then
     lines[#lines + 1] = string.format(L["Valor de mercado: %s  -  %d días de datos"], M(st.mv), st.days or 0) ..
       ((st.shared or 0) > 0 and (GREY .. string.format(L["  (%d de otros jugadores)"], st.shared) .. "|r") or "")
@@ -1428,9 +1441,10 @@ function UI:MarketRow(r)
     ref = r, itemID = e.itemID, lines = lines, card = self:MarketCard(r),
     icon = e.species and C_PetJournal and C_PetJournal.GetPetInfoBySpeciesID
       and select(2, C_PetJournal.GetPetInfoBySpeciesID(e.species)) or nil,
-    sv = { r.sort, last.min or 0, last.qty or 0, st.mv or 0, st.vel or -1, last.t, last.shared and 1 or 0 },
+    sv = { r.sort, min or 0, qty, st.mv or 0, st.vel or -1, last.t, last.shared and 1 or 0 },
     cols = { (e.name or ns.ItemName(e.itemID)) .. (e.ilvl and (GREY .. " (" .. e.ilvl .. ")|r") or ""),
-      bait and ("|cffc48cff" .. M(last.min) .. "|r") or M(last.min), tostring(last.qty or "-"), M(st.mv), Vel(st.vel),
+      onlyBid and (GREY .. L["puja"] .. "|r " .. M(min)) or bait and min == last.min and ("|cffc48cff" .. M(min) .. "|r") or M(min),
+      tostring(qty), M(st.mv), Vel(st.vel),
       Ago(math.min(last.t, time())), last.shared and L["|cff6cc4ffotros|r"] or L["ti"] },
   }
 end

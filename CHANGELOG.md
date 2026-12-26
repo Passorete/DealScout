@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.1 (2026-12-26)
+
+- **My auctions** are now checked by themselves after every full scan, so you see which ones were undercut without pressing
+  "Check my auctions". If there are any, you get a notice in the chat. Cancelling is still one click of yours.
+- **Market** now shows every auction of the full scan. Bid-only auctions (shown as "bid") and your own were left out until
+  now. They are listed apart and don't change market values, deals or sales per day. Your own bid-only auctions also appear in
+  **My auctions**.
+- Those checks give way to your own searches and purchases. Checking twice in a row no longer repeats the searches.
+
 ## 1.2.0 (2026-12-26)
 
 - **Market** (new page): search the latest scan like in the Auction House, from anywhere in the world. Type part of a name
