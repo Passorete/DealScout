@@ -61,10 +61,19 @@ Para no recomendarte compras que luego te hacen perder oro:
 
 ## Interfaz
 Azul noche con un acento celeste y todas las páginas en el menú de la izquierda, a un clic:
-**Comprar** (Chollos, Vigilancia, Invertir) · **Vender** (Mis bolsas, Mis subastas, Fabricar) ·
+**Comprar** (Mercado, Chollos, Vigilancia, Invertir) · **Vender** (Mis bolsas, Mis subastas, Fabricar) ·
 **Resumen** (Ganancias, Patrimonio, Historial) · **Ajustes**, abajo.
 El menú cuenta los chollos y las subastas en las que te han rebajado, y se puede plegar para dejar solo los iconos.
 Arriba siempre ves tu oro y en qué casa de subastas estás. El tamaño se cambia en Ajustes > Aspecto.
+
+## Mercado: buscar sin ir a la casa de subastas
+Busca por nombre (sin importar acentos ni mayúsculas) o por categorías en el último análisis, estés donde estés. De cada
+objeto ves el más barato, las unidades, el valor de mercado, las ventas al día, cuándo se vio y quién lo vio. Clic: su
+historial de 30 días. Arriba a la derecha eliges **Todo**, **Mis escaneos** o **Compartido**.
+- Al entrar al juego se pide el último escaneo a otros jugadores: hace falta que haya alguno conectado que lo tenga (de
+  las últimas 23 h). Tarda unos minutos en llegar entero; lo que más oro mueve llega primero.
+- Al abrir la casa de subastas se hace un escaneo completo solo, si han pasado los 15 min (se quita en Ajustes).
+- También: `/dealscout market nombre`.
 
 ## Invertir: lo mejor que puedes comprar con tu oro
 Pon tu presupuesto (por defecto, todo tu oro) y elige estrategia:

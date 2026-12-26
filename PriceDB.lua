@@ -28,6 +28,7 @@ PriceDB.MIN_OBS_H = MIN_OBS_H
 -- Un día o una venta a más de BAIT_X veces lo normal del objeto no cuenta ni para el valor ni para las
 -- ventas medidas (es el mismo límite que ya quitaba los días raros del valor de mercado).
 local BAIT_X = 2.5
+local floor = math.floor
 PriceDB.BAIT_X = BAIT_X
 
 -- Caché en memoria (no se guarda en disco); se invalida al llegar un escaneo nuevo
@@ -354,6 +355,8 @@ function PriceDB:StoreScan(data, onProgress)
       end
       if trap then rec.h[today].tr = trap.level == "trampa" and 2 or 1 end
       rec.last = today
+      -- nombre exacto de la variante ("del oso") o de la mascota: el número de objeto no lo da (lo usa el Mercado)
+      if agg.suffix or agg.species then rec.nm = ns.CleanName(agg.name) or rec.nm end
       cache[rec] = nil
       if not agg.suffix and not agg.species then ns.RememberName(agg.itemID, agg.name) end
     end
@@ -432,13 +435,49 @@ end
 --  disp    lo caótico que es el precio (0,1 = estable; >1 = cada día un precio distinto)
 --  cv      volatilidad (desviación / media de los valores diarios)
 --  hist    valores de los últimos 30 días (hist[1] = hoy)
-function PriceDB:GetStats(key)
+-- src (opcional): "own" = solo tus escaneos, "shared" = solo lo de otros jugadores; sin él, todo junto
+local Compute
+function PriceDB:GetStats(key, src)
   local rec = key and ns.realm and ns.Prices()[key]
   if not rec then return nil end
   local today = ns.Today()
   local c = cache[rec]
-  if c and c.today == today then return c end
+  if not (c and c.today == today) then
+    c = Compute(rec, today)
+    cache[rec] = c
+  end
+  if not src then return c end
+  -- las vistas parciales cuelgan de la completa: se borran con ella cuando llegan precios nuevos
+  c.bySrc = c.bySrc or {}
+  c.bySrc[src] = c.bySrc[src] or Compute(rec, today, src)
+  return c.bySrc[src]
+end
 
+-- Lo último que se sabe de la venta de un objeto: { t = hora, min = más barato, qty = unidades, n = anuncios,
+-- shared = lo vio otro jugador }. src como en GetStats. nil si no hay ningún mínimo guardado.
+function PriceDB.Latest(rec, src)
+  local own, ownT, sh
+  for day, d in pairs(rec.h) do
+    if src ~= "shared" and (d.m or d.bm) and (not own or day > own.day) then
+      own = { day = day, d = d }
+    end
+    if src ~= "own" and d.xm and (not sh or (d.xt or 0) > sh.t) then
+      sh = { t = d.xt or day * 86400, min = d.xm, qty = d.xq, n = d.xl, shared = true }
+    end
+  end
+  if own then
+    local d = own.d
+    local full = d.m and (rec.s and floor(rec.s.t / 86400) == own.day and rec.s.t or own.day * 86400)
+    local quick = d.bm and (rec.bs and floor(rec.bs.t / 86400) == own.day and rec.bs.t or own.day * 86400)
+    ownT = math.max(full or 0, quick or 0)
+    if full and full == ownT then own = { t = full, min = d.m, qty = d.q, n = d.n }
+    else own = { t = quick, min = d.bm, qty = d.bq } end
+  end
+  if own and sh then return sh.t > own.t and sh or own end
+  return own or sh
+end
+
+function Compute(rec, today, src)
   local vals, hist = {}, {}
   local lastDay, last, lastMin, lastQty, ownDay
   local shDay, shMin, shQty -- mínimo y cantidad del último escaneo de otros jugadores (Sync.lua)
@@ -448,17 +487,19 @@ function PriceDB:GetStats(key)
   local hasFull, ln, lc = false, 0, 0
   for day, d in pairs(rec.h) do
     local age = today - day
+    local dv, dx, dbm = d.v, d.x, d.bm
+    if src == "own" then dx = nil elseif src == "shared" then dv, dbm = nil, nil end
     -- valor del día: el de TU escaneo completo; si no lo hay, el compartido por otros jugadores (Sync.lua; si lo
     -- confirman al menos 2, o si tampoco tienes escaneo rápido ese día); si no, el más barato de tu escaneo rápido
     -- (cuenta la mitad: es menos preciso)
-    local xn = d.x and math.max(1, d.xn or 1) or 0
+    local xn = dx and math.max(1, d.xn or 1) or 0
     local v, half, sh
-    if d.v then v = d.v
-    elseif d.x and (xn >= 2 or not d.bm) then v, sh = d.x, xn
-    elseif d.bm then v, half = d.bm, true end
+    if dv then v = dv
+    elseif dx and (xn >= 2 or not dbm) then v, sh = dx, xn
+    elseif dbm then v, half = dbm, true end
     if age < VALUE_DAYS then
-      if d.v or (sh and sh >= 2) then hasFull = true end
-      local nl = d.n or (sh and d.xl) -- anuncios por día (de otros jugadores si ese día no escaneaste)
+      if dv or (sh and sh >= 2) then hasFull = true end
+      local nl = (src ~= "shared" and d.n) or (sh and d.xl) -- anuncios por día (de otros jugadores si ese día no escaneaste)
       if nl then ln, lc = ln + nl, lc + 1 end
     end
     if v then
@@ -469,11 +510,11 @@ function PriceDB:GetStats(key)
       if not lastDay or day > lastDay then lastDay, last = day, v end
     end
     -- mínimo y cantidad: solo de tus escaneos (lo compartido no los trae)
-    if (d.m or d.bm) and (not ownDay or day > ownDay) then
+    if src ~= "shared" and (d.m or d.bm) and (not ownDay or day > ownDay) then
       ownDay, lastQty = day, d.q or d.bq
       lastMin = (d.m and d.bm) and math.min(d.m, d.bm) or d.m or d.bm
     end
-    if (d.xm or d.xq) and not d.v and (not shDay or day > shDay) then shDay, shMin, shQty = day, d.xm, d.xq end
+    if src ~= "own" and (d.xm or d.xq) and not dv and (not shDay or day > shDay) then shDay, shMin, shQty = day, d.xm, d.xq end
   end
   -- si otros jugadores han escaneado después que tú, su mínimo y su cantidad son lo último que se sabe
   local minShared
@@ -495,6 +536,7 @@ function PriceDB:GetStats(key)
   local vel, velN, velH, sp, spN = nil, 0, 0, nil, 0
   local vk = rec.vk
   local k = (vk and vk[2] and vk[2] > 0) and vk or ((rec.bk and rec.bk[2] and rec.bk[2] > 0) and rec.bk or nil)
+  if src == "shared" then k = nil end
   if k then
     local S, T, V, n = Decay(k, time())
     velH, velN = T * 24, n
@@ -504,7 +546,7 @@ function PriceDB:GetStats(key)
   -- Sin ventas medidas tuyas: las que han medido otros jugadores (solo si coinciden al menos 2; se toma la más baja).
   -- No dan "horas observadas": no suben la fiabilidad.
   local velShared, spShared
-  local xv = rec.xv
+  local xv = src ~= "own" and rec.xv
   if xv and (xv.n or 0) >= 2 and time() - (xv.t or 0) < 3 * 86400 then
     if vel == nil and xv.vel then vel, velShared = xv.vel, true end
     if sp == nil and xv.sp then sp, spN, spShared = xv.sp, 0, true end
@@ -576,7 +618,6 @@ function PriceDB:GetStats(key)
       if #bv >= 2 then st.trend = st.recent / Median(bv) - 1 end
     end
   end
-  cache[rec] = st
   return st
 end
 

@@ -42,6 +42,19 @@ function Scanner:StartFullScan(force)
   self:PollReplicate(self.scanToken, base, -1, 0)
 end
 
+-- Al abrir la casa de subastas: escaneo completo automático (ajuste autoScan). Se espera un momento por si lo pide
+-- antes otro addon (se aprovecha el suyo). Si aún no han pasado los 15 min, los datos son recientes: no se hace nada.
+function Scanner:AutoScan()
+  if ns.settings.autoScan == false then return end
+  local token = {}
+  self.autoToken = token
+  C_Timer.After(2, function()
+    if self.autoToken ~= token or not ns.ahOpen or self.fullScanning or self.quickScanning then return end
+    if self:FullScanCooldown() > 0 then return end
+    self:StartFullScan()
+  end)
+end
+
 -- Algunos clientes no avisan cuando llegan los datos: se mira cada segundo si ya están
 function Scanner:PollReplicate(token, base, lastN, ticks)
   C_Timer.After(1, function()

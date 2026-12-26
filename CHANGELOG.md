@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.0 (2026-12-26)
+
+- **Market** (new page): search the latest scan like in the Auction House, from anywhere in the world. Type part of a name
+  (accents and capitals don't matter), or browse by category and subcategory. For each item: cheapest price, units, market
+  value, sales per day, when it was seen and by whom. Click an item for its 30-day history.
+- **Your history, the shared one, or both**: a switch on that page chooses where prices come from. Prices over 2.5 times
+  the normal one are marked in purple and don't count.
+- **Automatic scan**: opening the Auction House starts a full scan by itself if Blizzard's 15 minutes have passed. You can
+  turn it off in Settings.
+- **Shared scan at login**: it is now requested as soon as the realm channel works (it used to wait 75 seconds), asked again
+  later if nobody answers or the download was cut short, and players can answer with a scan up to 23 hours old (it was 6).
+- Away from the Auction House, DealScout opens on the Market page. New command: `/dealscout market [name]`.
+
 ## 1.1.2 (2026-12-26)
 
 - **Quick scan**: starting or stopping it no longer cancels what was already running. The watchlist check could stay stuck

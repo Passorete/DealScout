@@ -47,6 +47,9 @@ DealScout is in English, and in Spanish if your game client is Spanish (esES or 
   trapper buys everything. DealScout doesn't follow them when you sell and can suggest buying the bait.
 
 ## Other features
+- **Market**: search the latest scan by name or category from anywhere, without going to the Auction House. Choose your own
+  history, the one shared by other players, or both. The latest shared scan is requested when you log in (another player
+  who has it must be online), and opening the Auction House starts a full scan by itself (you can turn it off).
 - **Invest**: enter a budget and a strategy (Safe, Balanced, Max profit, Fast, Craft) and DealScout spreads your
   gold over the best lots, then lets you buy the plan one click at a time.
 - **Watchlist**: shift+click any item, set your max price, and it shows up in Deals whenever it is cheaper.
@@ -73,6 +76,7 @@ DealScout is in English, and in Spanish if your game client is Spanish (esES or 
 | `scan [force]` / `scan stop` | full scan (`force` ignores the 15-min timer) / unstick a scan |
 | `watch [link] 12g` | add an item to the watchlist |
 | `value [link]` | market value of an item |
+| `market [name]` | search the market without going to the Auction House |
 | `wealth` | your wealth and how it changes |
 | `recipes` | recipe diagnostics |
 | `traps [on\|off\|buy on\|off\|forget]` | trap undercuts and known trappers |

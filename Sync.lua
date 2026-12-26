@@ -975,6 +975,29 @@ local function Nonce()
   return s
 end
 
+-- Hora del último escaneo de otros jugadores que tienes. Si solo llegaron unos pocos objetos (saliste del juego a mitad
+-- de la descarga, o acaba de empezar a mandarlo alguien), no cuenta: hay que volver a pedirlo.
+function Sync:NewestShared()
+  local S = self:Store()
+  local r = S and S.recv
+  if not r then return 0 end
+  return r.n >= math.min(1500, (self.nRec or 0) * 0.3) and r.t or 0
+end
+
+-- Para la página Mercado: hora de tu último escaneo completo, hora del último compartido y cómo va la descarga
+-- ("asking" = pedido y nadie ha contestado aún, "getting" = llegando)
+function Sync:MarketInfo()
+  local S = self:Store()
+  if not S then return nil, nil, nil end
+  local ah = ns.IsNeutral() and "n" or "f"
+  local own = S.last[ah] and S.last[ah].st
+  local shared = ah == "f" and S.recv and S.recv.t or nil
+  local now, state = Clock(), nil
+  if self.lastGot and now - self.lastGot < 20 then state = "getting"
+  elseif self.req and self.req.nresp == 0 and now - self.req.at < 60 then state = "asking" end
+  return own, shared, state
+end
+
 -- ¿Te faltan datos? (escaneo de hace más de 2 h, o menos de 7 días de historial tuyo)
 function Sync:Request(force)
   local S = self:Store()
@@ -985,7 +1008,8 @@ function Sync:Request(force)
   elseif self:Enabled("guild") and IsInGuild and IsInGuild() then routeName = "guild" end
   if not routeName then return false end
   local since = S.last.f and S.last.f.t or 0
-  if (S.newest or 0) > since then since = S.newest end
+  local shared = self:NewestShared()
+  if shared > since then since = shared end
   local wantHist = self:OwnScanDays("f") < 7 and ServerNow() - (S.histAt or 0) > 3 * 86400
   if not force and ServerNow() - since < 2 * 3600 and not wantHist then return false end
   local nonce = Nonce()
@@ -1006,12 +1030,14 @@ function Sync:OnRequest(route, fac, ah, since, flags, nonce, requester)
   if self.routes.whisper.job or Clock() - (self.answeredAt or -RESPOND_GAP) < RESPOND_GAP then return end
   local last = S.last.f
   local now = ServerNow()
-  local fresh = last and now - last.t <= 6 * 3600 and last.t >= since + 1800
+  -- hasta 23 h: es el último mercado que se conoce si nadie ha escaneado después (quien lo recibe admite 24 h)
+  local fresh = last and now - last.t <= 23 * 3600 and last.t >= since + 1800
+  local late = not (last and now - last.t <= 6 * 3600) and 8 or 0 -- que contesten antes los que lo tienen más nuevo
   local hist = (flags or ""):find("h", 1, true) and self:OwnScanDays("f") >= 5
   if not (fresh or hist) then return end
   if c.pending then return end
   c.pending = true
-  C_Timer.After(1 + math.random() * 7, function()
+  C_Timer.After(1 + late + math.random() * 7, function()
     c.pending = false
     if c.n >= 2 or Sync.routes.whisper.job then return end -- ya contestan otros 2
     Sync.answeredAt = Clock()
@@ -1108,8 +1134,14 @@ function Sync:OnAddonMessage(prefix, text, chatType, sender)
       realmR.confirmed, realmR.waitEcho, realmR.probeDelay = true, nil, 300
       -- que la hermandad sepa que te llega el canal (así no te manda lo mismo dos veces)
       if first and self.helloAt then self:Hello(true) end
-      -- el canal ha empezado a funcionar después de entrar al juego: pedir ahora los datos que falten
-      if first and self.loginAsked then C_Timer.After(2, function() Sync:Request() end) end
+      -- el canal acaba de empezar a funcionar (normalmente, nada más entrar al juego): pedir ya los datos que falten
+      -- (si ya se pidieron por la hermandad y nadie ha contestado, se piden otra vez por aquí)
+      if first and self.started then
+        C_Timer.After(2, function()
+          if Sync.req and Sync.req.route == "guild" and Sync.req.nresp == 0 then Sync.req = nil end
+          Sync:Request()
+        end)
+      end
     end
     return
   end
@@ -1214,7 +1246,13 @@ function Sync:Received(ah, t, got)
     self.stats.msgs = self.stats.msgs + 1
     self.dirty = true
     local S = self:Store()
-    if ah == "f" and t and t > (S.newest or 0) then S.newest = t end
+    self.lastGot = Clock()
+    if ah == "f" and t then
+      -- cuántos objetos han llegado del escaneo más nuevo (los de varios jugadores a la vez cuentan juntos)
+      local r = S.recv
+      if not r or t > r.t + 1800 then S.recv = { t = t, n = got }
+      elseif t >= r.t - 1800 then r.t, r.n = math.max(r.t, t), r.n + got end
+    end
   end
 end
 
@@ -1424,8 +1462,18 @@ ns.On("PLAYER_ENTERING_WORLD", function()
     Sync:ApplySettings()
   end)
   C_Timer.After(20, function() Sync:Hello() end)
-  -- pedir datos: por el canal si funciona; si no, por la hermandad
-  C_Timer.After(75, function() Sync.loginAsked = true Sync:Request() end)
+  -- pedir el último escaneo: por el canal del reino en cuanto se comprueba que funciona (OnAddonMessage); si a los
+  -- 40 s no lo ha hecho, por la hermandad. Si no contesta nadie, se repite más tarde: puede entrar alguien que lo tenga
+  C_Timer.After(40, function() Sync:Request() end)
+  local wait = 600
+  local function Again()
+    local r = Sync.req
+    if r and r.nresp == 0 and Clock() - r.at > 500 then Sync.req = nil end
+    Sync:Request() -- (no pide nada si lo que tienes es reciente)
+    wait = math.min(3600, wait * 2)
+    C_Timer.After(wait, Again)
+  end
+  C_Timer.After(wait, Again)
 end)
 ns.On("ADDON_RESTRICTION_STATE_CHANGED", function()
   -- al acabar un bloqueo de chat (Midnight), volver a entrar en el canal si hacía falta
