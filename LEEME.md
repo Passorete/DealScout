@@ -73,6 +73,9 @@ historial de 30 días. Arriba a la derecha eliges **Todo**, **Mis escaneos** o *
 - Al entrar al juego se pide el último escaneo a otros jugadores: hace falta que haya alguno conectado que lo tenga (de
   las últimas 23 h). Tarda unos minutos en llegar entero; lo que más oro mueve llega primero.
 - Al abrir la casa de subastas se hace un escaneo completo solo, si han pasado los 15 min (se quita en Ajustes).
+- Salen todas las subastas del escaneo, también las que solo admiten puja (pone "puja") y las tuyas. Esas dos no cuentan
+  para el valor de mercado, los chollos ni las ventas al día, y no se comparten.
+- Al terminar un escaneo completo se revisan también "Mis subastas" y avisa si te han rebajado en alguna.
 - También: `/dealscout market nombre`.
 
 ## Invertir: lo mejor que puedes comprar con tu oro

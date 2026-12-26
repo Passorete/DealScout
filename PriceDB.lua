@@ -373,6 +373,17 @@ function PriceDB:StoreScan(data, onProgress)
   PriceDB.rev = (PriceDB.rev or 0) + 1 -- precios nuevos: lo calculado con los anteriores se rehace
 end
 
+-- Subastas del último escaneo completo que no sirven para calcular precios: solo con puja (bn = subastas, bq = unidades,
+-- bp = puja más baja por unidad) y tuyas (mn, mq, mp). Van aparte de los precios y cada escaneo las sustituye.
+function PriceDB:StoreExtra(items)
+  ns.realm.extra = ns.realm.extra or {}
+  ns.realm.extra[ns.IsNeutral() and "n" or "f"] = { t = time(), items = items }
+end
+
+function PriceDB.Extra()
+  return ns.realm.extra and ns.realm.extra[ns.IsNeutral() and "n" or "f"]
+end
+
 -- Guarda lo que da el escaneo rápido: precio más barato y cantidad de cada objeto.
 -- Sirve para tener precios aunque el escaneo completo no esté disponible.
 -- results[key] = {min, qty, itemID}

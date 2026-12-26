@@ -1060,3 +1060,11 @@ E["Escaneo completo automático si ya han pasado los 15 min que pone Blizzard. A
 E["  -  solo tus escaneos"] = "  -  your scans only"
 E["  -  solo lo compartido"] = "  -  shared data only"
 E["/dealscout market [nombre] - buscar en el mercado sin ir a la casa de subastas"] = "/dealscout market [name] - search the market without going to the Auction House"
+
+-- v1.2.1: "Mis subastas" se revisan con cada escaneo completo
+E["Tus subastas revisadas: %d activas, %d superadas."] = "Your auctions checked: %d active, %d undercut."
+E["Te han rebajado en %d de tus subastas: míralas en 'Mis subastas'."] = "You were undercut in %d of your auctions: see them in 'My auctions'."
+E["Solo con puja: %d uds en %d subastas, desde %s /u"] = "Bid only: %d units in %d auctions, from %s each"
+E["Tuyas: %d uds en %d subastas, desde %s /u"] = "Yours: %d units in %d auctions, from %s each"
+E["puja"] = "bid"
+E["solo con puja, sin precio de compra"] = "bid only, no buyout"

@@ -97,8 +97,8 @@ end
 function Market:NamesPending() return #queue end
 
 local function BuildIndex()
-  local prices = ns.Prices()
-  local sig = tostring(prices) .. ":" .. (ns.PriceDB.rev or 0) .. ":" .. ns.Today()
+  local prices, extra = ns.Prices(), ns.PriceDB.Extra()
+  local sig = tostring(prices) .. ":" .. (extra and extra.t or 0) .. ":" .. (ns.PriceDB.rev or 0) .. ":" .. ns.Today()
   if sig == indexSig then return end
   local new, n = {}, 0
   -- copia de las claves: mientras se cede el control pueden llegar objetos nuevos de otros jugadores
@@ -110,6 +110,13 @@ local function BuildIndex()
     if e then new[#new + 1] = e end
     n = n + 1
     if n % 500 == 0 or ns.ShouldYield() then coroutine.yield() end
+  end
+  -- lo que solo tiene subastas con puja, o solo tuyas, no está entre los precios
+  for key, x in pairs(extra and extra.items or {}) do
+    if not prices[key] then
+      local e = Entry(key, { h = {}, nm = x.nm })
+      if e then new[#new + 1] = e end
+    end
   end
   index, indexSig = new, sig
 end
@@ -128,11 +135,14 @@ function Market:Query(opts, cb)
     local src, words, idText = opts.src, Market.Words(opts.text), tonumber(opts.text)
     -- 1) lo último visto de cada objeto y cuándo fue el último análisis
     local found, newest, lastFull = {}, 0, 0
+    local extra = src ~= "shared" and ns.PriceDB.Extra() or nil
+    if extra then newest, lastFull = extra.t, extra.t - 600 end -- (los precios de ese escaneo se guardan poco antes)
     for i, e in ipairs(index) do
       local last = ns.PriceDB.Latest(e.rec, src)
-      if last then
-        found[#found + 1] = { e = e, last = last }
-        newest = math.max(newest, last.t)
+      local x = extra and extra.items[e.key]
+      if last or x then
+        found[#found + 1] = { e = e, last = last, x = x }
+        if last then newest = math.max(newest, last.t) end
       end
       if src ~= "shared" and e.rec.s then lastFull = math.max(lastFull, e.rec.s.t) end
       if i % 500 == 0 or ns.ShouldYield() then coroutine.yield() end
@@ -143,6 +153,10 @@ function Market:Query(opts, cb)
     -- 2) nombre y categoría
     for i, r in ipairs(found) do
       local e = r.e
+      -- sin nadie que la venda a precio fijo ahora: solo quedan las de puja o las tuyas
+      if r.x and (not r.last or r.last.t < math.max(cut, lastFull)) then
+        r.only, r.last = true, { t = extra.t, min = r.x.mp or r.x.bp, qty = 0 }
+      end
       if r.last.t >= cut then
         res.total = res.total + 1
         if not e.fold then
