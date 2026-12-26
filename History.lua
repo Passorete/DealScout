@@ -26,6 +26,7 @@ function History:RecordScan(auctions, items, deals)
     if i <= TOP then
       top[#top + 1] = {
         k = d.key, id = d.itemID, sp = d.species, sf = d.suffix, il = d.ilvl, n = ns.ItemName(d.itemID, d.name),
+        lk = d.variant and d.link and d.link:match("item:[%-%d:]+") or nil, -- variante de una pieza (d.variant = su nombre)
         q = d.qty, b = d.best, c = F(d.cost), mv = F(d.mv), v = F(d.value), l = d.limit,
         p = F(d.profit), rp = F(d.realProfit), rq = d.realQty, mq = d.maxQty, s = d.source, r = d.recipe,
         cr = d.crafter, cf = d.conf,
@@ -57,7 +58,8 @@ function History:LoadScan(scan)
   local deals = {}
   for _, d in ipairs(scan.top or {}) do
     deals[#deals + 1] = {
-      key = d.k, itemID = d.id, species = d.sp, suffix = d.sf, ilvl = d.il, name = d.n, qty = d.q, best = d.b, cost = d.c,
+      key = d.k, itemID = d.id, species = d.sp, suffix = d.sf, ilvl = d.il, link = d.lk,
+      variant = d.lk and d.n or nil, name = d.n, qty = d.q, best = d.b, cost = d.c,
       mv = d.mv, value = d.v, limit = d.l, profit = d.p, realProfit = d.rp, realQty = d.rq, maxQty = d.mq,
       conf = d.cf, source = (d.s or "") .. "*",
       recipe = d.r, crafter = d.cr,
@@ -72,6 +74,7 @@ end
 -- ¿Acertó DealScout? Para cada chollo guardado de hace 3-30 días se mira el valor real de los días
 -- siguientes: acierto si revenderlo (tras comisión) daba al menos un 5% sobre lo que costaba.
 -- Si un tipo de chollo falla mucho, el escaneo exige más descuento a ese tipo automáticamente.
+-- (los de equipo por nivel y estadísticas no cuentan: el precio guardado mezcla todas las variantes de la pieza)
 ------------------------------------------------------------------------
 function History:Calibration()
   local today = ns.Today()
@@ -89,7 +92,7 @@ function History:Calibration()
       for _, d in ipairs(sc.top or {}) do
         local rec = d.k and d.b and prices[d.k]
         local src = (d.s or "?"):gsub("%*$", "")
-        if rec and src ~= "vigilancia" and src ~= "tienda" then
+        if rec and src ~= "vigilancia" and src ~= "tienda" and src ~= "equipo" then
           local sum, n = 0, 0
           -- un día a más de 2,5 veces lo normal es de anuncios para bots: no "demuestra" que el chollo acertó
           local hiLim = (d.mv and d.mv > 0) and d.mv * ns.PriceDB.BAIT_X or math.huge

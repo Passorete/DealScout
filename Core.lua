@@ -23,6 +23,10 @@ ns.defaults = {
   minProfit     = 0,       -- beneficio mínimo por chollo (0 = automático según tu oro)
   minDays       = 3,       -- días mínimos de historial para fiarse del precio
   includeGear   = true,    -- incluir armas y armaduras
+  gearStats     = true,    -- equipo: comparar cada pieza por su nivel y sus estadísticas (Gear.lua; solo Forever)
+  gearMinLevel  = ns.isForever and 15 or 0, -- equipo: nivel mínimo (lo de nivel más bajo casi nadie lo compra)
+  gearMinQuality = ns.isForever and 2 or 1, -- equipo: calidad mínima (1 blanco, 2 verde, 3 azul, 4 morado)
+  skipJunk      = true,    -- fuera lo gris, lo de misiones y los consumibles de nivel bajo sin ventas medidas
   maxBuyPrice   = 0,       -- tope por compra (0 = sin tope; ya se limita con maxShare)
   maxShare      = 0.25,    -- como mucho este % de tu oro en un solo objeto
   maxDrop       = 0.25,    -- no comprar si el precio ha caído más de esto en los últimos días
@@ -862,8 +866,19 @@ local function AddTooltipInfo(tooltip, data)
   local key = link and ns.KeyFromLink(link) or (data and data.id and tostring(data.id))
   if not key then return end
   local st = ns.PriceDB:GetStats(key)
-  if not st or not st.mv then return end
+  -- equipo: a cuánto se pueden vender hoy las piezas de su nivel y sus estadísticas (Gear.lua)
+  local gear = link and ns.Gear and ns.Gear:Describe(tonumber(link:match("item:(%d+)")), link)
+  local q = gear and gear.quote
+  if not st or not st.mv then
+    if q then
+      tooltip:AddDoubleLine(string.format(L["|cff6cc4ffDealScout|r por nivel y estadísticas (%d piezas)"], q.n), ns.Money(q.sell), 1, 1, 1, 1, 1, 1)
+    end
+    return
+  end
   tooltip:AddDoubleLine(L["|cff6cc4ffDealScout|r mercado"], ns.Money(st.mv), 1, 1, 1, 1, 1, 1)
+  if q then
+    tooltip:AddDoubleLine(string.format(L["  por nivel y estadísticas (%d piezas)"], q.n), ns.Money(q.sell), 0.8, 0.8, 0.8, 1, 1, 1)
+  end
   if st.min then
     tooltip:AddDoubleLine(st.minShared and L["  mínimo último escaneo (de otro jugador)"] or L["  mínimo último escaneo"],
       ns.Money(st.min), 0.8, 0.8, 0.8, 1, 1, 1)

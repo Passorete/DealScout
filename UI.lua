@@ -1019,9 +1019,9 @@ function UI:BuildDeals(page)
   self.dealSummary:SetJustifyH("RIGHT")
 
   self.dealList = CreateList(page, {
-    { t = L["Objeto"], w = 230 }, { t = L["Cant."], w = 60, j = "RIGHT" },
+    { t = L["Objeto"], w = 230 }, { t = L["Nivel"], w = 36, j = "RIGHT" }, { t = L["Cant."], w = 50, j = "RIGHT" },
     { t = L["Precio /u"], w = 95, j = "RIGHT" }, { t = L["Descuento"], w = 70, j = "RIGHT" },
-    { t = L["Beneficio"], w = 110, j = "RIGHT" }, { t = L["Fiable"], w = 55 }, { t = L["Tipo"], w = 100 },
+    { t = L["Beneficio"], w = 110, j = "RIGHT" }, { t = L["Fiable"], w = 55 }, { t = L["Tipo"], w = 80 },
   }, function(deal, button)
     if button == "RightButton" then
       ns.Scanner:RemoveDeal(deal)
@@ -1033,10 +1033,29 @@ function UI:BuildDeals(page)
   end, L["Clic: preparar compra  -  Clic derecho: análisis y búsqueda  -  Mayús+clic derecho: descartar"])
   self.lastScanInfo = Label(page, "", "small", C.dim)
   self.lastScanInfo:SetPoint("TOPLEFT", 0, -36)
-  self.lastScanInfo:SetPoint("RIGHT", page, "RIGHT", 0, 0)
+  self.lastScanInfo:SetPoint("RIGHT", page, "RIGHT", -220, 0)
   self.lastScanInfo:SetWordWrap(false)
-  self.dealList:SetPoint("TOPLEFT", 0, -54)
+  self.dealList:SetPoint("TOPLEFT", 0, -56)
   self.dealList:SetPoint("BOTTOMRIGHT", 0, 66)
+
+  -- Lo que el filtro ha quitado de la lista, con su motivo (en el mismo sitio que los chollos)
+  self.cutList = CreateList(page, {
+    { t = L["Objeto"], w = 210 }, { t = L["Nivel"], w = 36, j = "RIGHT" }, { t = L["Precio /u"], w = 85, j = "RIGHT" },
+    { t = L["Parecía ganar"], w = 95, j = "RIGHT" }, { t = L["Por qué no sale"], w = 330, flex = true },
+  }, function(c)
+    UI:ShowItemCard({ itemID = c.itemID, key = c.key, name = c.name, link = c.link })
+  end, L["Clic: análisis del objeto  -  Clic derecho: análisis y búsqueda"])
+  self.cutList:SetPoint("TOPLEFT", self.dealList)
+  self.cutList:SetPoint("BOTTOMRIGHT", self.dealList)
+  self.cutList:Hide()
+  self.cutBtn = Button(page, "", 210, 20, function()
+    UI.showCut = not UI.showCut
+    UI:RefreshDeals()
+  end, "ghost")
+  self.cutBtn:SetPoint("TOPRIGHT", 0, -32)
+  Tip(self.cutBtn, "ANCHOR_BOTTOM", L["Quitados por el filtro"],
+    L["Parecían chollos por su precio guardado, pero son de nivel bajo, casi nadie quiere sus estadísticas o hay otra"] ..
+    L[" pieza igual o mejor más barata. El filtro se cambia en Ajustes."])
 
   local panel = Panel(page)
   panel:SetPoint("BOTTOMLEFT")
@@ -1085,21 +1104,51 @@ function UI:RefreshLastScanInfo()
     self.lastScanInfo:SetText(L["Aún no hay ningún escaneo de esta casa de subastas."])
     return
   end
-  local pot = 0
-  for _, d in ipairs(last.list or {}) do pot = pot + (d.realProfit or d.profit or 0) end
   local full = last.t and string.format(L["Completo: %s (%s)  -  %s subastas  -  %s objetos%s"],
     date("%d/%m %H:%M", last.t), Ago(last.t), tostring(last.auctions or "?"), tostring(last.items or "?"),
     last.secs and string.format("  -  %ds", last.secs) or "") or L["Sin escaneo completo todavía"]
   local quick = last.quick and string.format(L["  |  Rápido: %s, %d chollos de %d comprobados"], Ago(last.quick.t),
     last.quick.found or 0, last.quick.checked or 0) or ""
-  self.lastScanInfo:SetText(string.format(L["%s%s  |  En lista: %d chollos, beneficio posible %s"],
-    full, quick, #(last.list or {}), Profit(pot)))
+  self.lastScanInfo:SetText(full .. quick)
+end
+
+-- Nivel de un objeto para las listas: el que pide (en el equipo que no pide ninguno, el estimado)
+local function LevelText(itemID, species)
+  local b = not species and ns.Gear.Info(itemID)
+  if b and (b.kind or b.req > 1) then return tostring(b.lvl), b.lvl end
+  return GREY .. "-|r", 0
+end
+
+-- Lista de quitados por el filtro: la del último escaneo guardado
+function UI:RefreshCut()
+  local last = ns.Scanner:LastScan()
+  local cut = last and last.cut or {}
+  local rows = {}
+  for _, c in ipairs(cut) do
+    local lvl, n = LevelText(c.itemID)
+    rows[#rows + 1] = {
+      ref = c, itemID = c.itemID, link = c.link, lines = { ORANGE .. c.why .. "|r" },
+      card = { itemID = c.itemID, key = c.key, name = c.name, link = c.link },
+      sv = { nil, n, c.best or 0, c.profit or 0 },
+      cols = { ns.ItemName(c.itemID, c.name), lvl, M(c.best), GREY .. M(c.profit) .. "|r", c.why },
+    }
+  end
+  self.cutList:SetData(rows, L["El filtro no ha quitado nada en el último escaneo."])
+  -- con cada escaneo se vuelve a los chollos
+  local stamp = last and (last.t or 0) + (last.quick and last.quick.t or 0)
+  if stamp ~= self.cutStamp then self.cutStamp, self.showCut = stamp, false end
+  local on = self.showCut and true or false
+  self.dealList:SetShown(not on)
+  self.cutList:SetShown(on)
+  self.cutBtn:SetText(on and L["Volver a los chollos"] or string.format(L["Quitados por el filtro: %d"], #cut))
+  self.cutBtn:SetShown(on or #cut > 0)
 end
 
 function UI:RefreshDeals()
   if not self.dealList then return end
   ns.Scanner:RestoreDeals()
   self:RefreshLastScanInfo()
+  self:RefreshCut()
   self:UpdateBadges()
   local rows, total = {}, 0
   for _, d in ipairs(ns.Scanner.deals) do
@@ -1123,13 +1172,23 @@ function UI:RefreshDeals()
       lines[#lines + 1] = L["Reventa prudente: "] .. M(d.sellAt) .. " /u" ..
         (d.wall and (GREY .. L["  (muro de la competencia en "] .. M(d.wall) .. ")|r") or "")
     end
+    local g = d.gear
+    if g then
+      lines[#lines + 1] = string.format(L["Por nivel y estadísticas: %d piezas parecidas para %s, a unos %s"], g.n, g.group, M(g.alike))
+      if g.rival then lines[#lines + 1] = GREY .. L["Igual o mejor más barata: "] .. g.rival .. " (" .. M(d.wall) .. ")|r" end
+    end
     lines[#lines + 1] = string.format(L["Beneficio esperado: %s%s"], M(prof), d.margin and (L["  -  margen "] .. Pct(d.margin)) or "")
     if d.lostDep then
       lines[#lines + 1] = GREY .. L["Ya descontado: "] .. M(d.lostDep) .. L[" de depósito que se pierde si alguna subasta"] ..
         L[" caduca antes de venderse|r"]
     end
-    lines[#lines + 1] = L["Ventas: "] .. (d.vel and (Vel(d.vel) .. L[" /día"]) or (GREY .. L["aún sin medir|r"])) ..
-      L["   Tendencia: "] .. Trend(d.trend) .. L["   Volatilidad: "] .. (d.cv and Pct(d.cv) or "-")
+    if g then
+      lines[#lines + 1] = string.format(L["Probabilidad de venderla en %d días: %s (el beneficio ya cuenta con que puede no venderse)"],
+        g.wait, Pct(g.sale))
+    else
+      lines[#lines + 1] = L["Ventas: "] .. (d.vel and (Vel(d.vel) .. L[" /día"]) or (GREY .. L["aún sin medir|r"])) ..
+        L["   Tendencia: "] .. Trend(d.trend) .. L["   Volatilidad: "] .. (d.cv and Pct(d.cv) or "-")
+    end
     if d.sp then lines[#lines + 1] = L["Precio real de venta medido: "] .. M(d.sp) end
     for _, w in ipairs(d.why or {}) do lines[#lines + 1] = GREY .. L["Precio rebajado: "] .. w .. "|r" end
     if d.trapNote then lines[#lines + 1] = "|cffc48cff" .. (d.trapBuy and L["Contraataque: "] or L["Ojo: "]) .. "|r" .. d.trapNote end
@@ -1139,13 +1198,14 @@ function UI:RefreshDeals()
     end
     local qty = (d.avail and d.qty and d.avail > d.qty) and (d.qty .. GREY .. "/" .. d.avail .. "|r")
       or tostring(d.qty or "?")
+    local lvl, lvlN = LevelText(d.itemID, d.species)
     rows[#rows + 1] = {
-      ref = d, itemID = d.itemID, lines = lines,
-      card = { itemID = d.itemID, key = d.key, name = d.name, species = d.species, suffix = d.suffix, ilvl = d.ilvl },
-      sv = { nil, d.qty or 0, d.best or 0, (d.mv and d.best and d.mv > 0) and (1 - d.best / d.mv) or 0, prof,
+      ref = d, itemID = d.itemID, link = d.link, lines = lines,
+      card = { itemID = d.itemID, key = d.key, name = d.name, species = d.species, suffix = d.suffix, ilvl = d.ilvl, link = d.link },
+      sv = { nil, lvlN, d.qty or 0, d.best or 0, (d.mv and d.best and d.mv > 0) and (1 - d.best / d.mv) or 0, prof,
         ({ alta = 3, media = 2, baja = 1 })[d.conf or "baja"] or 0 },
       cols = {
-        ns.ItemName(d.itemID, d.name) .. (d.ilvl and (GREY .. " (" .. d.ilvl .. ")|r") or ""), qty, M(d.best),
+        ns.ItemName(d.itemID, d.name) .. (d.ilvl and (GREY .. " (" .. d.ilvl .. ")|r") or ""), lvl, qty, M(d.best),
         (d.mv and d.best and d.mv > 0) and (GREEN .. "-" .. Pct(1 - d.best / d.mv) .. "|r") or "-",
         Profit(prof), CONF[d.conf or "baja"] or "", d.vendor and (GREEN .. L["tienda (NPC)|r"]) or (GREY .. L[d.source or ""] .. "|r"),
       },
@@ -1738,7 +1798,7 @@ function UI:RefreshSell()
   end
   -- al releer las bolsas los objetos son tablas nuevas: la selección sigue en el mismo objeto
   if self.sellSelected then
-    self.sellSelected = (ns.Seller.byKey or {})[self.sellSelected.key]
+    self.sellSelected = (ns.Seller.byKey or {})[self.sellSelected.id or self.sellSelected.key]
     self.sellList.selected = self.sellSelected
   end
   local rows = {}
@@ -1750,6 +1810,9 @@ function UI:RefreshSell()
     end
     if inf then
       lines[#lines + 1] = L["|cff6cc4ffPrecio óptimo:|r "] .. M(it.price) .. " /u"
+      if inf.byStats then
+        lines[#lines + 1] = GREY .. string.format(L["Lo normal: %s, por las piezas parecidas (nivel y estadísticas) a la venta|r"], M(inf.ref))
+      end
       lines[#lines + 1] = string.format(L["Venderías ~%.1f de %d uds en %d días (demanda %s)"],
         inf.expQ or 0, it.qty, inf.horizon or 0, L[inf.demandSrc or "?"])
       lines[#lines + 1] = string.format(L["Competencia por delante: %d de %d uds"],
@@ -2209,7 +2272,7 @@ end
 ------------------------------------------------------------------------
 -- kind: pct (%), gold (oro), goldauto (oro, 0 = automático), silver (plata), int, bool, choice
 -- help: texto o función (para mostrar valores de ahora, p. ej. con tu oro)
--- advanced: solo se ve con "Más opciones"
+-- advanced: solo se ve con "Más opciones". forever: solo en WoW Forever
 local SETTINGS = {
   { section = L["Comprar"] },
   { key = "dealMaxPct", kind = "pct", label = L["Precio máximo de un chollo"],
@@ -2233,12 +2296,21 @@ local SETTINGS = {
   { key = "minConfLevel", kind = "choice", label = L["Fiabilidad mínima"],
     choices = { { 1, L["Baja"] }, { 2, L["Media"] }, { 3, L["Alta"] } },
     help = L["Baja: también chollos sin ventas medidas o con pocos datos. Alta: solo los muy seguros."] },
-  { key = "includeGear", kind = "bool", label = L["Incluir armas y armaduras"],
-    help = L["Se venden más despacio y su precio cambia mucho."] },
   { key = "allowNoHistory", kind = "bool", label = L["Chollos sin historial"],
     help = L["Con solo el escaneo de hoy y solo descuentos enormes (mitad de precio o menos). Arriesgado."] },
   { key = "maxBuyPrice", kind = "gold", label = L["Tope fijo por compra (0 = sin tope)"],
     help = L["Además del % de tu oro: nunca gasta más de esto en una compra."] },
+  { section = L["Filtro de chollos"] },
+  { key = "includeGear", kind = "bool", label = L["Incluir armas y armaduras"],
+    help = L["Se venden más despacio y su precio cambia mucho."] },
+  { key = "gearStats", kind = "bool", label = L["Comparar el equipo por nivel y estadísticas"], forever = true,
+    help = L["Cada pieza (y cada variante: del oso, del águila...) se compara con las de su nivel que sirven a los mismos jugadores. Si hay otra igual o mejor más barata, no es un chollo."] },
+  { key = "gearMinLevel", kind = "int", unit = L["nivel"], label = L["Nivel mínimo del equipo"],
+    help = L["Las piezas de nivel más bajo no salen: casi nadie las compra. 0 = todas."] },
+  { key = "gearMinQuality", kind = "choice", label = L["Calidad mínima del equipo"],
+    choices = { { 1, L["Blanco"] }, { 2, L["Verde"] }, { 3, L["Azul"] } } },
+  { key = "skipJunk", kind = "bool", label = L["Quitar objetos sin salida"],
+    help = L["Grises, de misión, llaves y consumibles de nivel bajo, si no se han medido ventas de verdad."] },
   { section = L["Vender"] },
   { key = "undercut", kind = "silver", label = L["Rebaja frente al más barato"],
     help = L["Cuánto te pones por debajo del siguiente vendedor para venderlo antes."] },
@@ -2390,7 +2462,9 @@ function UI:BuildSettings(page)
   sf:SetScrollChild(content)
   self.settingContent, self.settingScroll = content, sf
 
-  for _, def in ipairs(SETTINGS) do
+  local defs = {}
+  for _, def in ipairs(SETTINGS) do if ns.isForever or not def.forever then defs[#defs + 1] = def end end
+  for _, def in ipairs(defs) do
     local row = CreateFrame("Frame", nil, content)
     row.def = def
     if def.section then
@@ -2765,7 +2839,9 @@ function UI:LoadCardLive()
   self:RenderCard()
   ns.Scanner:DropJobs("card") -- la ficha anterior ya no interesa
   ns.Scanner:FindAuctions({ itemID = info.itemID, species = info.species, suffix = info.suffix, ilvl = info.ilvl,
-    name = info.searchName, itemKey = itemKey }, function(results, isCommodity, _, err)
+    name = info.searchName, itemKey = itemKey,
+    variant = ns.Gear.On() and info.link and ns.Gear.Variant(info.itemID, info.link, info.name) or nil },
+    function(results, isCommodity, _, err)
     if f.info ~= info then return end
     if err then
       f.live = { failed = true }
@@ -2783,7 +2859,7 @@ function UI:LoadCardLive()
       end
     end
     local owned = C_Item.GetItemCount(info.itemID, false) or 0
-    local pseudo = { key = info.key, itemID = info.itemID, qty = math.max(1, owned),
+    local pseudo = { key = info.key, itemID = info.itemID, link = info.link, qty = math.max(1, owned),
       commodity = isCommodity, single = isCommodity == false, locs = info.loc and { info.loc } or {} }
     local price, pinfo = ns.Seller:OptimalPrice(pseudo, comp, ns.PriceDB:GetStats(info.key))
     f.live = { comp = comp, levels = levels, total = total, price = price, pinfo = pinfo,
@@ -2837,6 +2913,24 @@ function UI:RenderCard()
   end
   local vp = ns.VendorPrice(info.itemID)
   if vp then add(L["  Un vendedor (NPC) te paga "] .. M(vp) .. L[" /u: comprar por debajo es beneficio seguro"]) end
+  -- equipo: lo que valen hoy las piezas de su nivel y sus estadísticas (Gear.lua)
+  local gear = not info.species and ns.Gear:Describe(info.itemID, info.link, info.name)
+  if gear then
+    local e, q = gear.e, gear.quote
+    add(" ")
+    add(string.format(L["|cff6cc4ffPor nivel y estadísticas|r  -  nivel %d%s"], e.lvl,
+      e.unknown and "" or e.useless and "" or L[", para "] .. ns.Gear.ForWhom(e)))
+    if e.unknown then add(GREY .. L["  El juego no da sus estadísticas: no se puede comparar|r"])
+    elseif e.useless then add(ORANGE .. L["  Casi nadie quiere sus estadísticas: difícil de vender|r"])
+    elseif q then
+      add(string.format(L["  %d piezas parecidas, a unos %s  -  se podría vender a %s"], q.n, M(q.alike), M(q.sell)))
+      if q.rival then add(L["  Igual o mejor más barata: "] .. ns.Gear.Name(q.rival) .. " (" .. M(q.rival.p) .. ")") end
+      if gear.e.var then
+        add(GREY .. L["  (el precio de mercado de arriba junta todas sus variantes)|r"])
+      end
+    else add(GREY .. (ns.Gear:Pool() and L["  No hay piezas parecidas a la venta con las que compararla|r"]
+      or L["  Haz un escaneo completo para compararla|r"])) end
+  end
   local cost, hold = ns.Ledger:CostBasis(info.key)
   if cost then
     add(string.format(L["  En stock (registro): %d uds a %s /u, la más antigua de %s"], hold.qty, M(cost),

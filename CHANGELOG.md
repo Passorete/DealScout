@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.0 (2026-12-26)
+
+- **Gear is compared by level and stats** (WoW Forever). Every weapon and armor piece, and every random variant ("of the
+  Bear", "of the Eagle"...), is compared with the pieces of its level that suit the same players. If an equal or better one
+  costs less, it is no longer a deal. Before, all variants of a piece shared one price, so the one nobody wants always looked
+  like a bargain. Buying a variant only buys that variant.
+- **Deal filter** (new section in Settings): minimum level (15) and quality (green) for gear, and no gray items, quest items,
+  keys or low-level consumables unless real sales have been measured. Items a vendor sells for less are left out too.
+- **Removed by the filter**: a button in Deals lists what was left out and why. Deals also has a level column.
+- **Profit of gear** now counts the chance that it doesn't sell and the deposits lost meanwhile. In WoW Forever, item data is
+  loaded before looking for deals, so the deposit is always counted. This can add up to 20 seconds to a full scan.
+- **Sell**, **My auctions**, the tooltip and the item card value each random variant by its level and stats.
+- The quick scan can't see stats, so it checks random variants against the last full scan of the session.
+- **Invest** and craft deals follow the same filter: no more materials for things nobody buys.
+- Your saved price history does not change.
+
 ## 1.2.1 (2026-12-26)
 
 - **My auctions** are now checked by themselves after every full scan, so you see which ones were undercut without pressing
