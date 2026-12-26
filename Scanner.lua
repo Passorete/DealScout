@@ -294,6 +294,8 @@ function Scanner:ProcessFullScan()
     ns.UI:RefreshDeals()
     ns.Track("ScanDone", "full", time() - (Scanner.scanStart or time()), num, distinct, #Scanner.deals,
       { errors = errors, tl = Scanner.timeLeftKnown, velKnown = Scanner.velKnownCount })
+    -- con los precios recién guardados, mirar también en cuáles de tus subastas te han rebajado
+    ns.Seller:QueryOwned(true)
   end, function(err)
     local msg = tostring(err)
     Scanner:Abort(msg:match(ABORT .. "(.*)$") or (L["error inesperado: "] .. msg))
@@ -718,7 +720,10 @@ function Scanner:Enqueue(job)
     while jobs[i] and jobs[i].front do i = i + 1 end
     table.insert(jobs, i, job)
   else
-    jobs[#jobs + 1] = job
+    -- lo que has pedido tú va antes que lo que DealScout mira por su cuenta (low)
+    local i = #jobs + 1
+    while not job.low and jobs[i - 1] and jobs[i - 1].low do i = i - 1 end
+    table.insert(jobs, i, job)
   end
   self:Next()
 end
@@ -967,9 +972,10 @@ ns.On("ITEM_SEARCH_RESULTS_UPDATED", function(itemKey)
   end
 end)
 
--- opts (opcional): { front = true, tag = "..." } (ver Enqueue)
+-- opts (opcional): { front = true, low = true, tag = "..." } (ver Enqueue)
 function Scanner:Search(itemKey, cb, opts)
-  self:Enqueue({ kind = "search", itemKey = itemKey, cb = cb, front = opts and opts.front, tag = opts and opts.tag })
+  self:Enqueue({ kind = "search", itemKey = itemKey, cb = cb, front = opts and opts.front, tag = opts and opts.tag,
+    low = opts and opts.low })
 end
 
 function Scanner:Browse(text, cb, opts)

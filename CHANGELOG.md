@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1 (2026-12-26)
+
+- **My auctions** are now checked by themselves after every full scan, so you see which ones were undercut without pressing
+  "Check my auctions". If there are any, you get a notice in the chat. Cancelling is still one click of yours.
+- Those checks give way to your own searches and purchases. Checking twice in a row no longer repeats the searches.
+
 ## 1.2.0 (2026-12-26)
 
 - **Market** (new page): search the latest scan like in the Auction House, from anywhere in the world. Type part of a name
