@@ -24,7 +24,7 @@ function Seller:ScanBags()
           local key, species, suffix, ilvl = ns.KeyFor(info.itemID, info.hyperlink)
           if not ns.db.ignoreSell[key] then
             -- cada variante de una pieza ("del oso", "del águila"...) se vende por separado, aunque su precio se guarde junto
-            local variant = ns.Gear.On() and ns.Gear.Suffix(info.hyperlink)
+            local variant = ns.Gear.On() and ns.IsGear(info.itemID) and ns.Gear.Variant(info.itemID, info.hyperlink)
             local id = variant and key .. "/" .. variant or key
             local it = byKey[id]
             if not it then
@@ -156,7 +156,7 @@ Seller.SimSales = SimSales
 -- Equipo con sufijo ("del oso"): su precio guardado mezcla todas las variantes. Vale lo que se pide hoy por piezas de su
 -- nivel y sus estadísticas (Gear.lua). nil si no es el caso o no hay con qué compararla
 local function VariantRef(it)
-  return ns.Gear.Suffix(it.link) and ns.Gear:Reference(it.itemID, it.link) or nil
+  return ns.Gear.Variant(it.itemID, it.link) and ns.Gear:Reference(it.itemID, it.link) or nil
 end
 
 -- competitors: lista ordenada {unit, qty} SIN tus subastas

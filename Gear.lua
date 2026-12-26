@@ -19,6 +19,7 @@ local BETTER, ARMOR_OK = 0.95, 0.85
 -- Una pieza le sirve a un grupo si al menos esta parte de sus puntos es para él. Con estadísticas fijas se exige menos:
 -- la hicieron para algo, y lo que haga de especial no sale entre sus estadísticas
 local USEFUL, USEFUL_FIXED = 0.65, 0.5
+local OTHER_OK = 0.1 -- con sufijo: si no se reconoce más que esta parte de sus puntos, no se sabe para quién es
 -- Ventas al día de cada anuncio barato. Lo medido entre escaneos cuenta también lo que se cancela para volver a
 -- publicarlo, así que vale la mitad; con pocas medidas manda PRIOR, que pesa como PRIOR_W anuncios mirados un día
 local PRIOR, PRIOR_W, REAL_SALES, MAX_TURN = 0.3, 20, 0.5, 0.5
@@ -106,23 +107,6 @@ function Gear.On()
   return ns.isForever and ns.settings.gearStats ~= false
 end
 
--- Sufijo de verdad de un enlace ("del oso"): el campo 7. (ns.SuffixFromLink lee el 8, y así están las claves guardadas)
-function Gear.Suffix(link)
-  local n = type(link) == "string" and tonumber(link:match("item:%d+:[^:|]*:[^:|]*:[^:|]*:[^:|]*:[^:|]*:(%-?%d+)"))
-  return n and n ~= 0 and n or nil
-end
-
--- El mismo sufijo puede venir con signo (enlaces) o en 16 bits sin él (claves de la casa de subastas)
-function Gear.Norm(sfx)
-  sfx = tonumber(sfx) or 0
-  return abs(sfx > 32767 and sfx - 65536 or sfx)
-end
-
--- Enlace mínimo de una variante, para el tooltip del juego y para leer sus estadísticas
-function Gear.Link(itemID, sfx)
-  return sfx and string.format("item:%d::::::%d", itemID, sfx) or "item:" .. itemID
-end
-
 -- Lo fijo de cualquier objeto: { name, q = calidad, lvl = nivel, req = el que pide, ilvl = nivel de objeto, cls, sub, loc,
 -- kind = hueco y tipo si se puede comparar }. nil si el juego aún no lo tiene cargado
 local infos = {}
@@ -134,7 +118,7 @@ function Gear.Info(itemID)
   if not ok or type(name) ~= "string" or name == "" or type(q) ~= "number" then return nil end
   req, ilvl = tonumber(req) or 0, tonumber(ilvl) or 0
   -- las que no piden nivel: el de objeto menos 5, que es lo que suelen pedir las demás
-  b = { name = name, q = q, lvl = req > 1 and req or max(1, ilvl - 5), req = req, ilvl = ilvl, cls = cls, sub = sub, loc = loc }
+  b = { name = ns.CleanName(name) or name, q = q, lvl = req > 1 and req or max(1, ilvl - 5), req = req, ilvl = ilvl, cls = cls, sub = sub, loc = loc }
   if cls == Enum.ItemClass.Armor then
     b.kind = ARMOR[loc] and MATERIAL[sub] and ARMOR[loc] .. sub or OTHER[loc]
   elseif cls == Enum.ItemClass.Weapon then
@@ -144,20 +128,63 @@ function Gear.Info(itemID)
   return b
 end
 
-local function RawStats(link)
-  local get = C_Item and C_Item.GetItemStats or GetItemStats
-  if not get then return nil end
-  local ok, t = pcall(get, link)
-  return ok and type(t) == "table" and next(t) ~= nil and t or nil
+-- Nombre completo de una variante ("Botas de Tirahuesos del bandido"), que es lo que la distingue de las demás. nil si no
+-- lleva sufijo o aún no se sabe. El número del sufijo no sirve: WoW Forever lo pone entre los bonus del enlace, el clásico en
+-- otro campo, y el buscador usa otro distinto. name = cómo la llama el juego fuera del enlace, si se sabe.
+-- (ns.SuffixFromLink mira un campo que va vacío: por eso el precio guardado de un objeto junta todas sus variantes)
+function Gear.Variant(itemID, link, name)
+  local b = Gear.Info(itemID)
+  if not b then return nil end
+  local full = ns.LinkName(link)
+  if not full or full == b.name then full = ns.CleanName(name) end
+  return full and full ~= b.name and full:find(b.name, 1, true) and full or nil
 end
 
--- Puntos de cada estadística, total, armadura y daño por segundo. nil si el juego no las da.
--- other = lo que no se reconoce (cuenta como útil para todos: no se sabe qué es)
-local function Points(link)
-  local t = RawStats(link)
-  if not t then return nil end
+-- La variante que es una fila del buscador
+function Gear.RowVariant(itemKey)
+  local ok, info = pcall(C_AuctionHouse.GetItemKeyInfo, itemKey)
+  return ok and type(info) == "table" and Gear.Variant(itemKey.itemID, nil, info.itemName) or nil
+end
+
+-- Estadísticas escritas en el tooltip de una pieza ("+12 Aguante"), con las mismas claves que da GetItemStats
+local labels
+local function TooltipStats(link)
+  if not labels then
+    labels = {}
+    for k in pairs(STAT) do if type(_G[k]) == "string" then labels[_G[k]:lower()] = k end end
+    for i = 1, 6 do
+      local k = "RESISTANCE" .. i .. "_NAME"
+      if type(_G[k]) == "string" then labels[_G[k]:lower()] = k end
+    end
+  end
+  local t = {}
+  local ok, tip = pcall(C_TooltipInfo and C_TooltipInfo.GetHyperlink, link)
+  for _, line in ipairs(ok and type(tip) == "table" and tip.lines or {}) do
+    local n, what = (ns.CleanName(line.leftText) or ""):match("%+(%d+) ([^%+]+)$")
+    if n then
+      what = what:gsub("%.$", ""):lower()
+      t[labels[what] or what] = tonumber(n)
+    end
+  end
+  return t
+end
+
+-- Estadísticas de una pieza: { [clave] = valor }. var = lleva sufijo: si el juego solo da su armadura o su daño, es que no
+-- cuenta las del sufijo y se leen de su tooltip
+local function RawStats(link, var)
+  local ok, t = pcall(C_Item and C_Item.GetItemStats or GetItemStats, link)
+  t = ok and type(t) == "table" and t or {}
+  if not var then return t end
+  for k in pairs(t) do if k ~= DPS_KEY and k ~= ARMOR_KEY then return t end end
+  local tip = TooltipStats(link)
+  for k, v in pairs(t) do tip[k] = v end
+  return tip
+end
+
+-- Puntos de cada estadística, total (all), armadura y daño por segundo. other = lo que no se reconoce
+local function Points(link, var)
   local s = { all = 0, arm = 0, dps = 0 }
-  for k, v in pairs(t) do
+  for k, v in pairs(RawStats(link, var)) do
     if type(v) == "number" and v > 0 then
       local d = STAT[k]
       if k == DPS_KEY then s.dps = v
@@ -168,14 +195,16 @@ local function Points(link)
       else s.other = (s.other or 0) + v end
     end
   end
+  -- "+75 de sanación y +25 de daño" es un solo sufijo de sanación (y el poder con hechizos vale para las dos cosas)
+  if s.sp and s.heal then s[s.sp < s.heal and "sp" or "heal"] = nil end
   for k, v in pairs(s) do if k ~= "all" and k ~= "arm" and k ~= "dps" then s.all = s.all + v end end
   return s
 end
 
 -- "+12 Aguante, +11 Fuerza" (con los nombres del propio juego)
-function Gear.StatText(link)
+function Gear.StatText(link, var)
   local parts = {}
-  for k, v in pairs(RawStats(link) or {}) do
+  for k, v in pairs(RawStats(link, var)) do
     local name = (STAT[k] or tostring(k):find("^RESISTANCE[1-6]")) and _G[k]
     if type(name) == "string" and type(v) == "number" and v > 0 then parts[#parts + 1] = { v, string.format("+%d %s", v, name) } end
   end
@@ -185,13 +214,15 @@ function Gear.StatText(link)
 end
 
 -- Ficha de una pieza para compararla: sus puntos útiles para cada grupo al que le sirve (e.melee, e.hunter, e.caster,
--- e.tank). e.useless = no le sirve a nadie; e.unknown = no se sabe. nil si no es una pieza comparable
-function Gear.Entry(itemID, sfx, link)
+-- e.tank). var = su variante (Gear.Variant). e.useless = no le sirve a nadie; e.unknown = no se sabe; e.bare = no se le ve
+-- ninguna estadística. nil si no es una pieza comparable
+function Gear.Entry(itemID, var, link)
   local b = Gear.Info(itemID)
   if not (b and b.kind) then return nil end
-  local e = { id = itemID, sfx = sfx, link = link, lvl = b.lvl, kind = b.kind }
-  local s = Points(link or Gear.Link(itemID, sfx))
-  if not s or (s.all == 0 and (sfx or s.dps == 0)) then e.unknown = true return e end
+  local e = { id = itemID, var = var, link = link, lvl = b.lvl, kind = b.kind }
+  local s = Points(link or "item:" .. itemID, var)
+  e.bare = s.all == 0 or nil
+  if e.bare and (var or s.dps == 0) or var and (s.other or 0) > OTHER_OK * s.all then e.unknown = true return e end
   local uses = USES[b.kind] or MATERIAL[b.sub][b.lvl < 40 and 1 or 2]
   local any = false
   for _, g in ipairs(GROUPS) do
@@ -200,43 +231,41 @@ function Gear.Entry(itemID, sfx, link)
       local good = s.dps * (DPS[b.kind] and DPS[b.kind][g.id] or 0)
       local all = s.all + good
       for stat, w in pairs(g.want) do good = good + (s[stat] or 0) * w end
-      if all > 0 and good / all * share >= (sfx and USEFUL or USEFUL_FIXED) then e[g.id], any = good * share, true end
+      if all > 0 and good / all * share >= (var and USEFUL or USEFUL_FIXED) then e[g.id], any = good * share, true end
     end
   end
   e.arm = s.arm > 0 and s.arm or nil
   if not any then
     -- con estadísticas fijas, algo que no se reconoce (resistencias, efectos) puede ser justo su gracia
-    if not sfx and (s.other or s.res) then e.unknown = true else e.useless = true end
+    if not var and (s.other or s.res) then e.unknown = true else e.useless = true end
   end
   return e
 end
 
 function Gear.Name(e)
   local b = Gear.Info(e.id)
-  return ns.LinkName(e.link) or (b and b.name) or ns.ItemName(e.id)
+  return e.var or (b and b.name) or ns.ItemName(e.id)
 end
 
 ------------------------------------------------------------------------
 -- Las piezas del escaneo completo
 ------------------------------------------------------------------------
--- Anuncio i = x de una pieza: se apunta en su variante. Si el juego aún no ha cargado el objeto, el enlace viene sin
--- nombre: se vuelve a leer después de cargarlo (Gear:Load)
-function Gear:Add(agg, link, x, i)
-  local sfx = self.Suffix(link)
-  local blank = not link or link:find("|h[]|h", 1, true) ~= nil
-  if not sfx then
-    local w = self.waiting
-    if blank and w and i then
-      local n = #w.i + 1
-      w.i[n], w.agg[n], w.x[n] = i, agg, x
-    end
+-- Anuncio x (el número i del escaneo) de una pieza: se apunta en su variante. Si el juego aún no ha cargado el objeto, el
+-- enlace viene sin nombre y no se sabe cuál es: se vuelve a mirar después de cargarlo (Gear:Load)
+function Gear:Add(agg, link, name, x, i)
+  local w = i and self.waiting
+  if w and (not link or link:find("|h[]|h", 1, true) or not self.Info(agg.itemID)) then
+    local n = #w.i + 1
+    w.i[n], w.agg[n], w.x[n] = i, agg, x
     return
   end
+  local var = self.Variant(agg.itemID, link, name)
+  if not var then return end
   agg.vars = agg.vars or {}
-  local v = agg.vars[sfx]
+  local v = agg.vars[var]
   if not v then
-    v = { link = link, i = blank and i or nil, list = {} }
-    agg.vars[sfx] = v
+    v = { link = link, list = {} }
+    agg.vars[var] = v
   end
   v.list[#v.list + 1] = x
 end
@@ -283,7 +312,7 @@ function Gear:Load(ids, num, progress)
   for _, id in ipairs(left) do self.missing[id] = true end
   self.loaded = { asked = total, left = #left, secs = GetTime() - t0 }
 
-  -- con el objeto ya cargado, el enlace dice qué variante es
+  -- con el objeto ya cargado se sabe qué variante es
   local w = self.waiting
   self.waiting = nil
   if not w or #w.i == 0 then return end
@@ -292,7 +321,8 @@ function Gear:Load(ids, num, progress)
     -- (si se ha cerrado la casa de subastas, lo que falta se queda sin variante)
     if not ns.ahOpen or (C_AuctionHouse.GetNumReplicateItems() or 0) ~= num then return end
     local ok, link = pcall(C_AuctionHouse.GetReplicateItemLink, w.i[k])
-    if ok and link then self:Add(w.agg[k], link, w.x[k]) end
+    local okN, name = pcall(C_AuctionHouse.GetReplicateItemInfo, w.i[k])
+    self:Add(w.agg[k], ok and link or nil, okN and name or nil, w.x[k])
   end
 end
 
@@ -325,9 +355,9 @@ end
 -- data = { [clave] = anuncios de un objeto, ya ordenados por precio }
 function Gear:Build(data, ids)
   local pool = { neutral = ns.IsNeutral() and true or false, t = time(), kinds = {}, past = {}, vars = {}, n = 0,
-    unloaded = 0, unknown = 0, useless = 0 }
-  local function Put(agg, sfx, link, list)
-    local e = Gear.Entry(agg.itemID, sfx, link)
+    rolled = 0, unloaded = 0, unknown = 0, useless = 0 }
+  local function Put(agg, var, link, list)
+    local e = Gear.Entry(agg.itemID, var, link)
     if not e then return nil end
     SetPrice(e, list)
     if e.unknown then pool.unknown = pool.unknown + 1
@@ -337,10 +367,10 @@ function Gear:Build(data, ids)
       pool.kinds[e.kind] = kind
       kind[#kind + 1], pool.n = e, pool.n + 1
     end
-    if sfx then
+    if var then
       pool.vars[e.id] = pool.vars[e.id] or {}
-      if not e.useless then pool.vars[e.id][Gear.Norm(sfx)] = e end -- (son miles: las inútiles no se guardan)
-      pool.sample = pool.sample or link
+      if not e.useless then pool.vars[e.id][var] = e end -- (son miles: las inútiles no se guardan)
+      pool.sample, pool.rolled = pool.sample or link, pool.rolled + 1
     end
     return e
   end
@@ -349,11 +379,9 @@ function Gear:Build(data, ids)
     if not b then pool.unloaded = pool.unloaded + 1 return end
     if not b.kind or b.q < 2 then return end
     if agg.vars then
-      for sfx, v in pairs(agg.vars) do
+      for var, v in pairs(agg.vars) do
         table.sort(v.list, ByPrice)
-        local again = v.i and ns.ahOpen and C_AuctionHouse.GetReplicateItemLink(v.i) -- ya con su nombre
-        if again and self.Suffix(again) == sfx and again:find("item:" .. agg.itemID .. ":", 1, true) then v.link = again end
-        v.e = Put(agg, sfx, v.link, v.list)
+        v.e = Put(agg, var, v.link, v.list)
       end
     else
       agg.e = Put(agg, nil, nil, agg.list)
@@ -384,18 +412,16 @@ function Gear:Mixed(itemID)
   return p and p.vars[itemID] ~= nil or false
 end
 
--- Una variante por el sufijo de su clave de la casa de subastas: la del último escaneo completo o, si es nueva, su ficha.
--- nil si no hay con qué compararla
-function Gear:Variant(itemID, sfx)
-  local p = self.On() and self:Pool()
-  if not p or self.Norm(sfx) == 0 then return nil end
-  return p.vars[itemID] and p.vars[itemID][self.Norm(sfx)] or self.Entry(itemID, sfx)
+-- La ficha de una variante que estaba en el último escaneo completo (las que no quiere nadie no se guardan)
+function Gear:Seen(itemID, var)
+  local p = var and self.On() and self:Pool()
+  return p and p.vars[itemID] and p.vars[itemID][var] or nil
 end
 
 ------------------------------------------------------------------------
 -- Comparar
 ------------------------------------------------------------------------
-local function Same(o, e) return o.id == e.id and o.sfx == e.sfx end
+local function Same(o, e) return o.id == e.id and o.var == e.var end
 
 -- La pieza igual o mejor más barata para el grupo g, sin contar la propia (list va de más barata a más cara)
 local function Rival(e, g, list)
@@ -521,7 +547,7 @@ end
 function Gear:Deal(key, e, s)
   if e.unknown then return nil, L["el juego no ha dado sus estadísticas"] end
   if e.useless then
-    local stats = Gear.StatText(e.link or Gear.Link(e.id, e.sfx))
+    local stats = Gear.StatText(e.link or "item:" .. e.id, e.var)
     return nil, L["casi nadie quiere sus estadísticas"] .. (stats ~= "" and " (" .. stats .. ")" or "")
   end
   local q, wall = self:Quote(e, e.p / s.dealMaxPct)
@@ -560,7 +586,7 @@ function Gear:Deal(key, e, s)
   end
   local profit = floor(back - e.p)
   return {
-    key = key, itemID = e.id, variant = e.sfx, link = e.link, name = Gear.Name(e), source = "equipo",
+    key = key, itemID = e.id, variant = e.var, link = e.link, name = Gear.Name(e), source = "equipo",
     qty = 1, avail = 1, best = e.p, cost = e.p, limit = limit, maxQty = 1, days = q.days, mv = q.sell, sellAt = q.sell,
     value = floor(back), wall = q.rival and q.rival.p, profit = profit, realProfit = profit, realQty = 1,
     margin = profit / e.p, conf = conf, velKnown = false, warn = {}, why = {},
@@ -590,11 +616,11 @@ end
 -- ellos, el motivo
 local function JudgeVariants(key, agg, old, s)
   local found, kept, why = {}, false, nil
-  for sfx, v in pairs(agg.vars) do
+  for var, v in pairs(agg.vars) do
     local e = v.e
     if not e then
       table.sort(v.list, ByPrice)
-      e = Gear.Entry(agg.itemID, sfx, v.link)
+      e = Gear.Entry(agg.itemID, var, v.link)
       if e then SetPrice(e, v.list) end
     end
     local cheapest = v.list[1].p == agg.list[1].p -- la que salía
@@ -606,7 +632,7 @@ local function JudgeVariants(key, agg, old, s)
       kept = kept or cheapest
     elseif cheapest then
       why = no
-      if old then old.name, old.link = ns.LinkName(v.link) or old.name, v.link end
+      if old then old.name, old.link = var, v.link end
     end
   end
   if kept then return found end
@@ -628,6 +654,8 @@ function Gear:Judge(key, agg, old, s)
   if agg.vars then return JudgeVariants(key, agg, old, s) end
   local e = self:Fixed(agg)
   if not e or self.Info(agg.itemID).q ~= 2 then return { old } end -- raras y épicas: solo por su propio precio
+  -- casi todas las verdes sin estadísticas las llevan en el sufijo: si no se ve, su precio mezcla cosas distintas
+  if e.bare then return {}, L["no se ven sus estadísticas: no se sabe lo que vale"] end
   if not old then
     -- con pocos días de historial propio: por comparación, como una variante
     return { (st and st.days or 0) < s.minDays and self:Deal(key, e, s) or nil }
@@ -647,24 +675,25 @@ function Gear:ForPlan(agg, st, s)
   if not self.On() then return true end
   if agg.vars or self:Mixed(agg.itemID) then return false end
   local e = self:Fixed(agg)
-  if not e or st.sp or self.Info(agg.itemID).q ~= 2 then return true end
-  if e.useless then return false end
-  return true, self:Rival(e)
+  if not e or self.Info(agg.itemID).q ~= 2 then return true end
+  if e.bare or e.useless and not st.sp then return false end
+  return true, not st.sp and self:Rival(e) or nil
 end
 
 ------------------------------------------------------------------------
 -- Para la ficha, el tooltip y Vender
 ------------------------------------------------------------------------
--- Una pieza cualquiera (de tus bolsas, de un enlace...): { e, info, quote }. nil si no es equipo comparable.
+-- Una pieza cualquiera (de tus bolsas, de un enlace...): { e, info, quote }. nil si no es equipo comparable. name = su
+-- nombre completo, por si el enlace no lo lleva.
 -- (los tooltips se rehacen varias veces por segundo: se recuerda la última)
 local seen = {}
-function Gear:Describe(itemID, link)
+function Gear:Describe(itemID, link, name)
   if not (self.On() and itemID and ns.IsGear(itemID)) then return nil end
   local id, pool = link or itemID, self:Pool() or false
   if seen.id == id and seen.pool == pool then return seen.d end
   local info = self.Info(itemID)
   if not info or not info.kind or info.q < 2 then return nil end
-  local e = self.Entry(itemID, self.Suffix(link), link)
+  local e = self.Entry(itemID, link and self.Variant(itemID, link, name), link)
   local d = { e = e, info = info, quote = not (e.unknown or e.useless) and self:Quote(e) or nil }
   if not e.unknown then seen.id, seen.pool, seen.d = id, pool, d end -- (sin estadísticas: quizá aún se están cargando)
   return d
@@ -688,12 +717,12 @@ function Gear:Report(add)
   if not self.On() then return add(L["Equipo por nivel y estadísticas: desactivado"]) end
   local p, l = self:Pool(), self.loaded
   if not p then return add(L["Equipo por nivel y estadísticas: sin escaneo completo en esta sesión"]) end
-  add(L["Equipo por nivel y estadísticas: %d piezas comparables - sin datos del juego: %d - sin estadísticas: %d - inútiles: %d"],
-    p.n, p.unloaded, p.unknown, p.useless)
+  add(L["Equipo por nivel y estadísticas: %d piezas comparables - inútiles: %d - sin estadísticas: %d - sin datos del juego: %d - con sufijo: %d"],
+    p.n, p.useless, p.unknown, p.unloaded, p.rolled)
   if l then add(L["Datos pedidos al juego: %d objetos, no llegaron %d (%.1f s)"], l.asked, l.left, l.secs) end
   if p.sample then
     local parts = {}
-    for k, v in pairs(RawStats(p.sample) or {}) do parts[#parts + 1] = tostring(k) .. "=" .. tostring(v) end
+    for k, v in pairs(RawStats(p.sample, true)) do parts[#parts + 1] = tostring(k) .. "=" .. tostring(v) end
     table.sort(parts)
     add(L["Ejemplo: %s -> %s"], p.sample:match("item:[%-%d:]+") or "?", table.concat(parts, ", "))
   end

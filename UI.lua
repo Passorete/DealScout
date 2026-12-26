@@ -2839,7 +2839,8 @@ function UI:LoadCardLive()
   self:RenderCard()
   ns.Scanner:DropJobs("card") -- la ficha anterior ya no interesa
   ns.Scanner:FindAuctions({ itemID = info.itemID, species = info.species, suffix = info.suffix, ilvl = info.ilvl,
-    name = info.searchName, itemKey = itemKey, variant = ns.Gear.On() and ns.Gear.Suffix(info.link) or nil },
+    name = info.searchName, itemKey = itemKey,
+    variant = ns.Gear.On() and info.link and ns.Gear.Variant(info.itemID, info.link, info.name) or nil },
     function(results, isCommodity, _, err)
     if f.info ~= info then return end
     if err then
@@ -2913,7 +2914,7 @@ function UI:RenderCard()
   local vp = ns.VendorPrice(info.itemID)
   if vp then add(L["  Un vendedor (NPC) te paga "] .. M(vp) .. L[" /u: comprar por debajo es beneficio seguro"]) end
   -- equipo: lo que valen hoy las piezas de su nivel y sus estadísticas (Gear.lua)
-  local gear = not info.species and ns.Gear:Describe(info.itemID, info.link)
+  local gear = not info.species and ns.Gear:Describe(info.itemID, info.link, info.name)
   if gear then
     local e, q = gear.e, gear.quote
     add(" ")
@@ -2924,7 +2925,7 @@ function UI:RenderCard()
     elseif q then
       add(string.format(L["  %d piezas parecidas, a unos %s  -  se podría vender a %s"], q.n, M(q.alike), M(q.sell)))
       if q.rival then add(L["  Igual o mejor más barata: "] .. ns.Gear.Name(q.rival) .. " (" .. M(q.rival.p) .. ")") end
-      if ns.Gear.Suffix(info.link) then
+      if gear.e.var then
         add(GREY .. L["  (el precio de mercado de arriba junta todas sus variantes)|r"])
       end
     else add(GREY .. (ns.Gear:Pool() and L["  No hay piezas parecidas a la venta con las que compararla|r"]

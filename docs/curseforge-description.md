@@ -30,6 +30,8 @@ Every purchase, posting and cancellation is **one click of yours**. DealScout ne
   they are usually sales to gold-buying bots.
 - **No "deals" that lose gold.** Resale is calculated below the price wall that is left after you buy, it never
   buys more than the market absorbs, and items that lost you gold before are no longer recommended.
+- **Gear compared by level and stats** (WoW Forever). A green "of the Boar" that nobody wants is not a bargain just because
+  the "of the Monkey" one is expensive. Low-level gear and junk are filtered out, and you can see what was removed and why.
 - **Trap undercut detection.** Spots the few very cheap units placed so that undercutting addons follow them
   before the trapper buys everything. DealScout won't follow them when you sell, and can suggest buying the bait.
 - **Learns from its own results.** It checks how past deals turned out and asks for a bigger discount on the
@@ -52,7 +54,7 @@ Every purchase, posting and cancellation is **one click of yours**. DealScout ne
   prices stay fresh even when you don't scan. Your own data always wins and fake prices are filtered out.
   It is on by default and you can turn it off in Settings.
 - **WoW Forever:** separate prices for each faction Auction House and the neutral one (15% cut), random-suffix
-  items priced separately, and classic profession windows.
+  items valued by their own stats, and classic profession windows.
 - **Export** your data to JSON in game, or to JSON/SQLite with the included script ([on GitHub](https://github.com/Passorete/DealScout/tree/main/tools)).
 
 ## Getting started

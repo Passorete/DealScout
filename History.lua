@@ -25,7 +25,8 @@ function History:RecordScan(auctions, items, deals)
     potential = potential + (d.realProfit or d.profit or 0)
     if i <= TOP then
       top[#top + 1] = {
-        k = d.key, id = d.itemID, sp = d.species, sf = d.suffix, il = d.ilvl, vr = d.variant, n = ns.ItemName(d.itemID, d.name),
+        k = d.key, id = d.itemID, sp = d.species, sf = d.suffix, il = d.ilvl, n = ns.ItemName(d.itemID, d.name),
+        lk = d.variant and d.link and d.link:match("item:[%-%d:]+") or nil, -- variante de una pieza (d.variant = su nombre)
         q = d.qty, b = d.best, c = F(d.cost), mv = F(d.mv), v = F(d.value), l = d.limit,
         p = F(d.profit), rp = F(d.realProfit), rq = d.realQty, mq = d.maxQty, s = d.source, r = d.recipe,
         cr = d.crafter, cf = d.conf,
@@ -57,8 +58,8 @@ function History:LoadScan(scan)
   local deals = {}
   for _, d in ipairs(scan.top or {}) do
     deals[#deals + 1] = {
-      key = d.k, itemID = d.id, species = d.sp, suffix = d.sf, ilvl = d.il, variant = d.vr,
-      link = d.vr and ns.Gear.Link(d.id, d.vr) or nil, name = d.n, qty = d.q, best = d.b, cost = d.c,
+      key = d.k, itemID = d.id, species = d.sp, suffix = d.sf, ilvl = d.il, link = d.lk,
+      variant = d.lk and d.n or nil, name = d.n, qty = d.q, best = d.b, cost = d.c,
       mv = d.mv, value = d.v, limit = d.l, profit = d.p, realProfit = d.rp, realQty = d.rq, maxQty = d.mq,
       conf = d.cf, source = (d.s or "") .. "*",
       recipe = d.r, crafter = d.cr,

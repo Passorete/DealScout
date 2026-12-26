@@ -187,7 +187,7 @@ function Scanner:ProcessFullScan()
     -- o = vendedor: sirve para reconocer bajadas trampa y a quien las hace (ver Trap.lua)
     local x = { p = math.floor(buyout / count), q = count, e = e, o = owner }
     agg.list[#agg.list + 1] = x
-    if byStats and gearCache[itemID] then ns.Gear:Add(agg, link, x, i) end
+    if byStats and gearCache[itemID] then ns.Gear:Add(agg, link, name, x, i) end
   end
 
   -- Buscar chollos con el valor de mercado ANTERIOR a este escaneo
@@ -1109,43 +1109,41 @@ function Scanner:BrowseUI(run, cb)
   self:Enqueue({ kind = "ui", run = run, cb = cb, front = true, tag = "ui" })
 end
 
--- Subastas de UNA variante de equipo (info.variant = sufijo de su enlace). El buscador da una fila por variante, pero su
--- clave puede llevar el sufijo de otra forma: se miran las filas de ese objeto (primero la que casa; si ninguna casa, las de
--- precio más parecido al del chollo) y solo valen las subastas cuyo enlace lleva ese sufijo. Nunca se compra otra variante.
+-- Subastas de UNA variante de equipo (info.variant = su nombre completo, ver Gear.Variant). El buscador da una fila por
+-- variante: se mira la que se llama así o, si el juego no dice cómo se llaman, las de precio más parecido al del chollo. Solo
+-- valen las subastas que son de esa variante: nunca se compra otra.
 local VARIANT_TRIES = 6
 function Scanner:FindVariant(info, cb, opts)
-  local Norm = ns.Gear.Norm
-  local want = Norm(info.variant)
-  local function Try(keys, i)
-    local key = keys[i]
-    if not key then return cb(nil) end
-    self:Search(key, function(results, _, _, err)
+  local Gear, want = ns.Gear, info.variant
+  local function Try(rows, i)
+    local row = i <= VARIANT_TRIES and rows[i]
+    if not row then return cb(nil) end
+    self:Search(row.key, function(results, _, _, err)
       if err then return cb(nil, nil, nil, err) end
       local out = {}
       for _, r in ipairs(results or {}) do
-        if Norm(r.link and ns.Gear.Suffix(r.link) or not r.link and key.itemSuffix) == want then out[#out + 1] = r end
+        if Gear.Variant(info.itemID, r.link, row.name) == want then out[#out + 1] = r end
       end
-      if #out > 0 then return cb(out, false, key) end
-      Try(keys, i + 1)
+      if #out > 0 then return cb(out, false, row.key) end
+      Try(rows, i + 1)
     end, opts)
   end
-  if info.itemKey then return Try({ info.itemKey }, 1) end
+  if info.itemKey then return Try({ { key = info.itemKey, name = Gear.RowVariant(info.itemKey) } }, 1) end
   local name = ns.KnownName(info.itemID)
   if not name then return cb(nil) end
   self:Browse(name, function(results, _, _, err)
     if err then return cb(nil, nil, nil, err) end
-    local exact, near = {}, {}
+    local rows = {}
     for _, r in ipairs(results or {}) do
       if r.itemKey and r.itemKey.itemID == info.itemID then
-        if Norm(r.itemKey.itemSuffix) == want then exact[#exact + 1] = r.itemKey end
-        near[#near + 1] = { key = r.itemKey, d = math.abs((r.minPrice or 0) - (info.best or 0)) }
+        local var = Gear.RowVariant(r.itemKey)
+        if not var or var == want then
+          rows[#rows + 1] = { key = r.itemKey, name = var, d = var and -1 or math.abs((r.minPrice or 0) - (info.best or 0)) }
+        end
       end
     end
-    if #exact == 0 then
-      table.sort(near, function(a, b) return a.d < b.d end)
-      for i = 1, math.min(VARIANT_TRIES, #near) do exact[i] = near[i].key end
-    end
-    Try(exact, 1)
+    table.sort(rows, function(x, y) return x.d < y.d end)
+    Try(rows, 1)
   end, opts)
 end
 
@@ -1405,7 +1403,7 @@ function Scanner:QuickStore()
 end
 
 -- Dos variantes de la misma pieza son dos chollos distintos, aunque su clave de precio sea la misma
-local function DealID(d) return d.variant and d.key .. "/" .. ns.Gear.Norm(d.variant) or d.key end
+local function DealID(d) return d.variant and d.key .. "/" .. d.variant or d.key end
 
 -- Elige los candidatos más prometedores y comprueba cada uno con su búsqueda real
 function Scanner:QuickCandidates()
@@ -1422,16 +1420,17 @@ function Scanner:QuickCandidates()
     local isPet = key:find("^p:") ~= nil
     local vp = (not isPet) and s.vendorDeals and ns.VendorPrice(r.itemKey.itemID) or nil
     if vp and r.min < vp then score = (vp - r.min) * math.min(r.qty, 100) end
-    -- equipo con sufijo: se compara con las piezas del último escaneo completo (su precio guardado mezcla variantes)
-    local variant = not isPet and ns.Gear:Variant(r.itemKey.itemID, r.itemKey.itemSuffix)
-    if variant and s.includeGear then
-      score = math.max(score, 2 * (ns.Gear:Worth(tostring(r.itemKey.itemID), variant, r.min, s) or 0))
-    end
-    local st = not variant and not (not isPet and ns.Gear:Mixed(r.itemKey.itemID)) and ns.PriceDB:GetStats(key)
+    -- equipo con sufijo: su precio guardado mezcla variantes. Se compara con las piezas del último escaneo completo: sin él
+    -- no se gasta una búsqueda en ellas
+    local gear = not isPet and ns.Gear.On() and ns.IsGear(r.itemKey.itemID)
+    local mixed = gear and ns.Gear:Mixed(r.itemKey.itemID)
+    local piece = mixed and s.includeGear and ns.Gear:Seen(r.itemKey.itemID, ns.Gear.RowVariant(r.itemKey))
+    if piece then score = math.max(score, 2 * (ns.Gear:Worth(tostring(r.itemKey.itemID), piece, r.min, s) or 0)) end
+    local st = not mixed and ns.PriceDB:GetStats(key)
     if st and st.mv and st.days >= s.minDays then
       local resale = ns.PriceDB.Resale(st) or st.mv
       -- hasta el 92% del mercado: también sirve para el plan de inversión (estrategias seguras)
-      if r.min <= resale * 0.92 then
+      if r.min <= resale * 0.92 and not (gear and not ns.Gear:Pool() and ns.Gear.RowVariant(r.itemKey)) then
         local units = math.min(r.qty, st.vel and math.max(1, st.vel * s.liquidityDays * DEMAND_SHARE) or 2)
         local sc = (resale * (1 - cut) - r.min) * units
         if r.min <= resale * s.dealMaxPct then sc = sc * 2 end -- los chollos claros, primero
@@ -1442,7 +1441,7 @@ function Scanner:QuickCandidates()
     if w and w.maxPrice and r.min <= w.maxPrice then score = math.max(score, 1e12) end
     local c = craft and craft[key]
     if c and r.min <= c.limit then score = math.max(score, (c.be - r.min) * math.min(r.qty, 50)) end
-    if score > 0 then cands[#cands + 1] = { key = key, r = r, score = score, variant = variant or nil } end
+    if score > 0 then cands[#cands + 1] = { key = key, r = r, score = score } end
   end
   table.sort(cands, function(x, y) return x.score > y.score end)
   for i = #cands, QUICK_CANDIDATES + 1, -1 do cands[i] = nil end
@@ -1454,12 +1453,14 @@ function Scanner:QuickCandidates()
   local found, done, checkedKeys = {}, 0, {}
   local token = self.scanToken
   for _, cnd in ipairs(cands) do
-    local key, r, variant = cnd.key, cnd.r, cnd.variant
-    if variant then key = tostring(r.itemKey.itemID) end -- la clave con la que el escaneo completo guarda su precio
+    local key, r = cnd.key, cnd.r
+    local gear = ns.Gear.On() and not key:find("^p:") and ns.IsGear(r.itemKey.itemID)
+    local row = gear and ns.Gear.RowVariant(r.itemKey) or nil -- la variante, si el juego dice cómo se llama la fila
+    if gear then key = tostring(r.itemKey.itemID) end -- la clave con la que el escaneo completo guarda su precio
     self:Search(r.itemKey, function(results, _, _, err)
       if not Scanner.quickScanning or Scanner.scanToken ~= token then return end
       done = done + 1
-      if not err then checkedKeys[DealID({ key = key, variant = variant and variant.sfx })] = true end
+      if not err then checkedKeys[DealID({ key = key, variant = row })] = true end
       if results and #results > 0 then
         local k = r.itemKey
         local agg = { itemID = k.itemID, list = {},
@@ -1471,9 +1472,10 @@ function Scanner:QuickCandidates()
           if qn > 0 then
             local l = { p = x.unit, q = qn, o = x.owner }
             agg.list[#agg.list + 1] = l
-            if variant then ns.Gear:Add(agg, x.link or ns.Gear.Link(k.itemID, variant.sfx), l) end
+            if gear then ns.Gear:Add(agg, x.link, row, l) end
           end
         end
+        for var in pairs(agg.vars or {}) do checkedKeys[DealID({ key = key, variant = var })] = true end
         local okO, opp = pcall(Scanner.BuildOpp, Scanner, key, agg, craft, cut)
         if okO and opp and q.opps then q.opps[#q.opps + 1] = opp end
         local ok, list = pcall(Scanner.FindDeals, Scanner, key, agg, watch[key], s, craft)
