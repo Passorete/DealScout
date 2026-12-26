@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.2 (2026-12-26)
+
+- **Quick scan**: starting or stopping it no longer cancels what was already running. The watchlist check could stay stuck
+  until you closed the Auction House, and a price analysis was left half done. Now they wait and carry on.
+- **Quick scan**: items it checks and that are no longer a deal are removed from the list. Waiting for Blizzard's search
+  limit is no longer mistaken for a stuck scan.
+- **Deals**: after visiting a neutral Auction House, its deals no longer show up in your faction's one. Deals you bought
+  or discarded no longer come back after a /reload.
+- **Buying**: if the Auction House doesn't answer, DealScout says so instead of "no auctions left". If you close it during
+  a search, the search is repeated when you come back.
+
 ## 1.1.1 (2026-12-24)
 
 - **Shared prices**: if the realm channel starts working some time after you log in, DealScout now asks for the prices

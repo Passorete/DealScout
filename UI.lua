@@ -1153,6 +1153,8 @@ function UI:RefreshBuyPanel()
   end
   if st == "searching" then
     text = L["Buscando subastas de "] .. name .. "..."
+  elseif st == "none" and B.noAnswer then
+    text = ORANGE .. L["La casa de subastas no ha contestado a la búsqueda. Prueba otra vez."] .. "|r"
   elseif st == "none" then
     text = L["Ya no quedan subastas de "] .. name .. L[" por debajo de "] .. M(deal.limit) .. " /u."
   elseif st == "ready" and plan then

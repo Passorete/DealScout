@@ -14,13 +14,20 @@ function Buyer:Select(deal)
   if self.state == "pricing" or self.state == "confirm" then pcall(C_AuctionHouse.CancelCommoditiesPurchase) end
   self.deal = deal
   self.plan = nil
+  self.noAnswer = nil
   self.state = "searching"
   ns.UI:RefreshBuyPanel()
-  ns.Scanner:FindAuctions(deal, function(results, isCommodity, itemKey)
+  ns.Scanner:FindAuctions(deal, function(results, isCommodity, itemKey, err)
     if self.deal ~= deal then return end -- el usuario seleccionó otra cosa
+    self.noAnswer = err ~= nil or nil -- sin respuesta no es "ya no quedan"
     self:BuildPlan(results, isCommodity, itemKey)
   end)
 end
+
+-- Cerraste la casa mientras buscaba: esa búsqueda se perdió, se repite al volver
+ns.On("AUCTION_HOUSE_SHOW", function()
+  if Buyer.state == "searching" and Buyer.deal then Buyer:Select(Buyer.deal) end
+end)
 
 function Buyer:Budget()
   local s = ns.settings
