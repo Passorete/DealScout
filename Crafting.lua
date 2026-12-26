@@ -370,11 +370,24 @@ function Crafting:GetCraftLimits(data)
     end
     return c or nil
   end
+  -- El producto pasa el mismo filtro que los chollos: fabricar lo que nadie compra no da oro, por baratos que estén los
+  -- materiales. Devuelve si pasa y, si es equipo, la pieza igual o mejor más barata (a la que habría que rebajar)
+  local function Passes(outID)
+    local key = tostring(outID)
+    local st = ns.PriceDB:GetStats(key)
+    if not st then return false end
+    if ns.IsGear(outID) then return ns.Gear:ForPlan(data and data[key] or { itemID = outID }, st, s) end
+    return not ns.Scanner:Junk(outID, st, s)
+  end
   for charName, ch in pairs(ns.realm.chars or {}) do
     for id, r in pairs(ch.recipes or {}) do
-      if r.l then
+      local ok, rival
+      if r.l then ok, rival = Passes(r.o) end
+      if ok then
         local today = OutToday(tostring(r.o))
-        local ev = self:Evaluate(r, "market", today and today.cap, today and today.ref)
+        local cap = today and today.cap
+        if rival then cap = math.min(cap or rival.p, rival.p - ns.Undercut(rival.p)) end
+        local ev = self:Evaluate(r, "market", cap, today and today.ref)
         local outStatus = s.avoidLosers and ns.Ledger:Status(tostring(r.o))
         -- solo productos con precio fiable y con los que no has perdido oro
         if ev and ev.days >= s.minDays and ev.conf ~= "baja"

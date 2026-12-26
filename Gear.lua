@@ -576,11 +576,12 @@ function Gear:Worth(key, e, p, s)
   return d and d.profit
 end
 
--- Ficha de un objeto sin sufijo, con su precio de hoy (se guarda en agg.e). false si no se puede comparar
+-- Ficha de un objeto sin sufijo, con su precio de hoy si está a la venta (se guarda en agg.e). false si no se puede comparar
 function Gear:Fixed(agg)
   if agg.e == nil then
     local e = self.On() and not agg.vars and self.Entry(agg.itemID)
-    agg.e = e and SetPrice(e, agg.list) or false
+    if e and agg.list and agg.list[1] then SetPrice(e, agg.list) end
+    agg.e = e or false
   end
   return agg.e
 end
@@ -639,12 +640,12 @@ function Gear:Judge(key, agg, old, s)
   return {}, BeatenBy(rival)
 end
 
--- ¿Vale para el plan de inversión? El plan solo mira el precio guardado de cada objeto, que mezcla las variantes. Devuelve
--- también la pieza igual o mejor más barata, si la hay
+-- ¿Vale para el plan de inversión, o como producto que fabricar? Ahí solo se mira el precio guardado de cada objeto, que
+-- mezcla las variantes. Devuelve también la pieza igual o mejor más barata, si la hay
 function Gear:ForPlan(agg, st, s)
   if self:Below(agg.itemID, s) then return false end
   if not self.On() then return true end
-  if agg.vars then return false end
+  if agg.vars or self:Mixed(agg.itemID) then return false end
   local e = self:Fixed(agg)
   if not e or st.sp or self.Info(agg.itemID).q ~= 2 then return true end
   if e.useless then return false end
