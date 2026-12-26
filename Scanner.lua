@@ -114,6 +114,9 @@ function Scanner:ProcessFullScan()
   local Activity = function(phase, frac, text) Scanner:Activity(phase, frac, text) end
   ns.UI:SetStatus(string.format(L["Leyendo %d subastas de todo el mercado..."], num))
   Scanner:PrepareBudget()
+  Scanner.cut = {} -- lo que quite el filtro, con su motivo
+  local byStats = ns.Gear.On()
+  if byStats then ns.Gear:Begin() end
   -- Tiempo que le queda a cada subasta: sirve para no contar como venta lo que caduca.
   -- Si el cliente no lo ofrece (o falla), se mide igual descontando lo que caduca de media.
   local TL = C_AuctionHouse.GetReplicateItemTimeLeft
@@ -165,24 +168,16 @@ function Scanner:ProcessFullScan()
       end
     end
     -- o = vendedor: sirve para reconocer bajadas trampa y a quien las hace (ver Trap.lua)
-    agg.list[#agg.list + 1] = { p = math.floor(buyout / count), q = count, e = e, o = owner }
+    local x = { p = math.floor(buyout / count), q = count, e = e, o = owner }
+    agg.list[#agg.list + 1] = x
+    if byStats and gearCache[itemID] then ns.Gear:Add(agg, link, x, i) end
   end
 
   -- Buscar chollos con el valor de mercado ANTERIOR a este escaneo
   local function EvalOne(key, agg)
     local st = ns.PriceDB:GetStats(key)
     if st and st.vel then velKnown = velKnown + 1 end
-    local deal = Scanner:EvaluateListings(key, agg, watch[key], s, craft)
-    -- Chollo de vendedor (riesgo cero): se prefiere si da al menos el 80% del beneficio del otro
-    local vdeal = s.vendorDeals and Scanner:EvaluateVendor(key, agg, s)
-    if vdeal and (not deal or (deal.source ~= "vigilancia"
-      and vdeal.profit >= (deal.realProfit or deal.profit or 0) * 0.8)) then
-      deal = vdeal
-    end
-    if deal and not deal.vendor and not deal.species then
-      deal.vendorFloor = ns.VendorPrice(deal.itemID) -- red de seguridad si no se vende
-    end
-    if deal then deals[#deals + 1] = deal end
+    for _, deal in ipairs(Scanner:FindDeals(key, agg, watch[key], s, craft)) do deals[#deals + 1] = deal end
   end
 
   local cut = ns.Cut()
@@ -207,6 +202,11 @@ function Scanner:ProcessFullScan()
           error(ABORT .. L["otro addon pidió otro escaneo completo a la vez; vuelve a intentarlo en 15 min o usa el rápido"])
         end
       end
+    end
+    if ns.isForever or ns.Gear.Limits(s) then
+      ns.Gear:Load(gearCache, num, function(n, total)
+        Activity("datos", 0.6, string.format(L["Cargando datos de los objetos: %d / %d"], n, total))
+      end)
     end
     -- A partir de aquí ya está todo en memoria: se puede cerrar la casa de subastas sin problema
 
@@ -238,6 +238,7 @@ function Scanner:ProcessFullScan()
 
     -- 2) Chollos (60-80%)
     Activity("chollos", 0.6, string.format(L["Buscando chollos en %d objetos..."], distinct))
+    if byStats then ns.Gear:Build(data, gearCache) end
     if s.craftDeals then
       local ok, res = pcall(ns.Crafting.GetCraftLimits, ns.Crafting, data)
       craft = ok and res or nil
@@ -303,11 +304,23 @@ end
 -- Oportunidad para el plan de inversión a partir de los anuncios de un objeto (niveles de precio
 -- hasta el 92% del mercado o por debajo de lo que te deja fabricar con él). nil si no hay.
 function Scanner:BuildOpp(key, agg, craft, cut)
-  local mv = ns.PriceDB:GetMarketValue(key)
+  local st = ns.PriceDB:GetStats(key)
+  local mv = st and st.mv
   local c = craft and craft[key]
   local th = math.max(mv and mv * 0.92 or 0, c and c.limit or 0)
   if th <= 0 then return nil end
   if not agg.sorted then table.sort(agg.list, function(x, y) return x.p < y.p end); agg.sorted = true end
+  if not agg.list[1] or agg.list[1].p > th then return nil end
+  -- lo que quita el filtro tampoco entra en el plan (salvo como material para fabricar)
+  local ok, rival = true, nil
+  if mv and not agg.species then
+    if ns.IsGear(agg.itemID) then ok, rival = ns.Gear:ForPlan(agg, st, ns.settings)
+    else ok = not self:Junk(agg.itemID, st, ns.settings) end
+  end
+  if not ok then
+    if not c then return nil end
+    mv, th = nil, c.limit
+  end
   local l, levels, lastP, pot = {}, 0, nil, 0
   local v = c and c.be or (mv and mv * (1 - cut)) or 0
   for _, x in ipairs(agg.list) do
@@ -326,9 +339,11 @@ function Scanner:BuildOpp(key, agg, craft, cut)
   local wall
   for _, x in ipairs(agg.list) do if x.p > th then wall = x.p break end end
   if #l == 0 or pot <= 0 then return nil end
+  -- nivel de hoy: el de sus anuncios o, si es equipo, el de la pieza igual o mejor más barata
+  local today = ns.PriceDB.LevelReference(agg.trap and ns.Trap.Clean(agg.list, agg.trap) or agg.list)
+  if rival then today = math.min(today or rival.p, rival.p) end
   return { key = key, id = agg.itemID, n = agg.name, sp = agg.species, sf = agg.suffix,
-    l = l, pot = math.floor(pot), w = wall, il = agg.ilvl,
-    tr = ns.PriceDB.LevelReference(agg.trap and ns.Trap.Clean(agg.list, agg.trap) or agg.list),
+    l = l, pot = math.floor(pot), w = wall, il = agg.ilvl, tr = today,
     c = c and { be = c.be, limit = c.limit, recipe = c.recipe, crafter = c.crafter, out = c.out, per = c.per } }
 end
 
@@ -607,7 +622,8 @@ end
 
 -- Chollo de VENDEDOR (riesgo cero): subastas más baratas de lo que paga cualquier NPC por el objeto.
 -- Compras en la subasta y se lo vendes al vendedor: no depende del mercado ni de la competencia.
-function Scanner:EvaluateVendor(key, agg, s)
+-- taken (opcional): anuncios que ya son otro chollo mejor
+function Scanner:EvaluateVendor(key, agg, s, taken)
   if agg.species then return nil end
   local vp = ns.VendorPrice(agg.itemID)
   if not vp then return nil end
@@ -617,11 +633,13 @@ function Scanner:EvaluateVendor(key, agg, s)
   local money = math.max(self.money or ns.Liquid(), 5000)
   for _, l in ipairs(agg.list) do
     if l.p * (1 + VENDOR_MIN_MARGIN) > vp then break end
-    local take = math.min(l.q, math.floor((money - cost) / l.p))
-    if take <= 0 then break end
-    qty, cost = qty + take, cost + l.p * take
-    profit = profit + (vp - l.p) * take
-    maxP, best = l.p, best or l.p
+    if not (taken and taken[l]) then
+      local take = math.min(l.q, math.floor((money - cost) / l.p))
+      if take <= 0 then break end
+      qty, cost = qty + take, cost + l.p * take
+      profit = profit + (vp - l.p) * take
+      maxP, best = l.p, best or l.p
+    end
   end
   if qty == 0 or profit < (self.minVendorProfit or ns.MinVendorProfit()) then return nil end
   return {
@@ -634,6 +652,85 @@ function Scanner:EvaluateVendor(key, agg, s)
 end
 
 ------------------------------------------------------------------------
+-- Filtro: lo que no interesa aunque su precio parezca un chollo
+------------------------------------------------------------------------
+local LOW_LEVEL = 10 -- por debajo de este nivel casi nadie compra consumibles
+
+-- Motivo por el que un objeto que no es equipo no interesa, o nil. Si se han medido ventas de verdad, eso manda
+function Scanner:Junk(itemID, st, s)
+  if s.skipJunk == false or (st and st.sp) then return nil end
+  local b = ns.Gear.Info(itemID)
+  if not b then return nil end
+  if b.q == 0 then return L["objeto gris: solo lo quiere un vendedor"] end
+  if b.cls == 12 then return L["objeto de misión"] end
+  if b.cls == 13 then return L["llave"] end
+  local lvl = math.max(b.lvl, b.ilvl - 5)
+  if ns.isForever and b.cls == 0 and lvl < LOW_LEVEL then
+    return string.format(L["consumible de nivel %d sin ventas medidas"], lvl)
+  end
+end
+
+-- El mismo chollo si solo se puede revender a sellAt. nil si así ya no compensa
+function Scanner:Resell(deal, sellAt, s)
+  sellAt = ns.RoundPrice(sellAt)
+  if sellAt >= (deal.sellAt or 0) then return deal end
+  local value = ns.NetSale(sellAt, ns.IsGear(deal.itemID))
+  local profit = value * deal.qty - deal.cost - (deal.lostDep or 0)
+  if deal.limit > sellAt * (deal.trapBuy and ns.Trap.BUY_PCT or s.dealMaxPct) or profit < deal.cost * s.minMargin
+    or profit < (self.minProfit or ns.MinProfit()) then return nil end
+  deal.sellAt, deal.value, deal.profit, deal.realProfit, deal.margin = sellAt, value, profit, profit, profit / deal.cost
+  return deal
+end
+
+-- Chollos de un objeto. Lo que vigilas y los materiales para fabricar salen tal cual; lo demás pasa el filtro, y el equipo
+-- se compara por nivel y estadísticas (Gear.lua). Lo que se quita queda apuntado con su motivo.
+function Scanner:FindDeals(key, agg, watchEntry, s, craft)
+  local deal = self:EvaluateListings(key, agg, watchEntry, s, craft)
+  local found, why = { deal }, nil
+  if not watchEntry and not agg.species and (not deal or deal.source == "mercado" or deal.source == "escaneo") then
+    if ns.IsGear(agg.itemID) then
+      if s.includeGear then found, why = ns.Gear:Judge(key, agg, deal, s) end
+    elseif deal then
+      why = self:Junk(agg.itemID, ns.PriceDB:GetStats(key), s)
+      if why then found = {} end
+    end
+    -- lo que vende sin límite un vendedor (NPC) no se puede revender más caro
+    local npc = deal and found[1] == deal and not deal.sp and ns.db.vendor and ns.db.vendor[agg.itemID]
+    if npc and not self:Resell(deal, npc, s) then
+      found, why = {}, string.format(L["un vendedor (NPC) lo vende a %s"], ns.Money(npc))
+    end
+  end
+  if why and deal and self.cut then
+    self.cut[#self.cut + 1] = { key = key, itemID = deal.itemID, link = deal.link, name = deal.name, qty = deal.qty,
+      best = deal.best, mv = deal.mv, profit = deal.realProfit, why = why }
+  end
+
+  -- Chollo de vendedor (riesgo cero): se prefiere si da al menos el 80% del beneficio del otro
+  local taken
+  for i = #found, 1, -1 do
+    local x = found[i].listing -- chollo de UNA subasta concreta (una variante de equipo)
+    found[i].listing = nil
+    if x and s.vendorDeals and (ns.VendorPrice(agg.itemID) or 0) - x.p >= found[i].profit * 0.8 then
+      table.remove(found, i)
+    elseif x then
+      taken = taken or {}
+      taken[x] = true
+    end
+  end
+  local vdeal = s.vendorDeals and self:EvaluateVendor(key, agg, s, taken)
+  local d = found[1]
+  if vdeal and (not d or taken) then
+    found[#found + 1] = vdeal
+  elseif vdeal and d.source ~= "vigilancia" and vdeal.profit >= (d.realProfit or d.profit or 0) * 0.8 then
+    found[1] = vdeal
+  end
+  for _, f in ipairs(found) do
+    if not f.vendor and not f.species then f.vendorFloor = ns.VendorPrice(f.itemID) end -- red de seguridad si no se vende
+  end
+  return found
+end
+
+------------------------------------------------------------------------
 -- Chollos del último escaneo guardados: se ven aunque cierres la casa de subastas o hagas /reload
 ------------------------------------------------------------------------
 local function SavedKey() return ns.IsNeutral() and "lastDealsNeutral" or "lastDeals" end
@@ -642,14 +739,21 @@ function Scanner:SaveDeals(auctions, quick)
   local list = {}
   for i = 1, math.min(300, #self.deals) do list[i] = self.deals[i] end
   local prev = ns.realm[SavedKey()]
+  local cut = self.cut or {}
   if quick then
     -- escaneo rápido: se guarda la lista, pero se conserva la ficha del último escaneo completo
+    local seen = {}
+    for _, c in ipairs(cut) do seen[c.key] = true end
+    for _, c in ipairs(prev and prev.cut or {}) do if not seen[c.key] then cut[#cut + 1] = c end end
     ns.realm[SavedKey()] = { t = prev and prev.t, list = list, auctions = prev and prev.auctions,
-      items = prev and prev.items, secs = prev and prev.secs, quick = quick }
+      items = prev and prev.items, secs = prev and prev.secs, quick = quick, cut = cut }
   else
     ns.realm[SavedKey()] = { t = time(), list = list, auctions = auctions, items = self.lastScanItems,
-      secs = self.scanStart and (time() - self.scanStart) or nil, quick = prev and prev.quick }
+      secs = self.scanStart and (time() - self.scanStart) or nil, quick = prev and prev.quick, cut = cut }
   end
+  table.sort(cut, function(x, y) return (x.profit or 0) > (y.profit or 0) end)
+  for i = #cut, 101, -1 do cut[i] = nil end
+  self.cut = nil
   self.restored = self.restored or {}
   self.restored[SavedKey()] = true
   self.dealsKey = SavedKey()
@@ -981,9 +1085,50 @@ function Scanner:BrowseUI(run, cb)
   self:Enqueue({ kind = "ui", run = run, cb = cb, front = true, tag = "ui" })
 end
 
+-- Subastas de UNA variante de equipo (info.variant = sufijo de su enlace). El buscador da una fila por variante, pero su
+-- clave puede llevar el sufijo de otra forma: se miran las filas de ese objeto (primero la que casa; si ninguna casa, las de
+-- precio más parecido al del chollo) y solo valen las subastas cuyo enlace lleva ese sufijo. Nunca se compra otra variante.
+local VARIANT_TRIES = 6
+function Scanner:FindVariant(info, cb, opts)
+  local Norm = ns.Gear.Norm
+  local want = Norm(info.variant)
+  local function Try(keys, i)
+    local key = keys[i]
+    if not key then return cb(nil) end
+    self:Search(key, function(results, _, _, err)
+      if err then return cb(nil, nil, nil, err) end
+      local out = {}
+      for _, r in ipairs(results or {}) do
+        if Norm(r.link and ns.Gear.Suffix(r.link) or not r.link and key.itemSuffix) == want then out[#out + 1] = r end
+      end
+      if #out > 0 then return cb(out, false, key) end
+      Try(keys, i + 1)
+    end, opts)
+  end
+  if info.itemKey then return Try({ info.itemKey }, 1) end
+  local name = ns.KnownName(info.itemID)
+  if not name then return cb(nil) end
+  self:Browse(name, function(results, _, _, err)
+    if err then return cb(nil, nil, nil, err) end
+    local exact, near = {}, {}
+    for _, r in ipairs(results or {}) do
+      if r.itemKey and r.itemKey.itemID == info.itemID then
+        if Norm(r.itemKey.itemSuffix) == want then exact[#exact + 1] = r.itemKey end
+        near[#near + 1] = { key = r.itemKey, d = math.abs((r.minPrice or 0) - (info.best or 0)) }
+      end
+    end
+    if #exact == 0 then
+      table.sort(near, function(a, b) return a.d < b.d end)
+      for i = 1, math.min(VARIANT_TRIES, #near) do exact[i] = near[i].key end
+    end
+    Try(exact, 1)
+  end, opts)
+end
+
 -- Encuentra las subastas reales de un objeto (para comprar o comparar precios).
 -- cb(results, isCommodity, itemKey, err) ; results = nil si no se encontró nada (err = "timeout" si no contestó)
 function Scanner:FindAuctions(info, cb, opts)
+  if info.variant then return self:FindVariant(info, cb, opts) end
   local itemID, species, suffix, ilvl = info.itemID, info.species, info.suffix, info.ilvl
   -- con sufijo se busca por el nombre base (el buscador encuentra todas las variantes)
   local name = (suffix and C_Item.GetItemNameByID(itemID)) or ns.CleanName(info.name) or ns.KnownName(itemID)
@@ -1235,11 +1380,15 @@ function Scanner:QuickStore()
   end)
 end
 
+-- Dos variantes de la misma pieza son dos chollos distintos, aunque su clave de precio sea la misma
+local function DealID(d) return d.variant and d.key .. "/" .. ns.Gear.Norm(d.variant) or d.key end
+
 -- Elige los candidatos más prometedores y comprueba cada uno con su búsqueda real
 function Scanner:QuickCandidates()
   local q = self.quick
   local s, cut = ns.settings, ns.Cut()
   self:PrepareBudget()
+  self.cut = {}
   local craft = s.craftDeals and select(2, pcall(ns.Crafting.GetCraftLimits, ns.Crafting)) or nil
   if type(craft) ~= "table" then craft = nil end
   local watch = ns.db.watchlist
@@ -1249,7 +1398,12 @@ function Scanner:QuickCandidates()
     local isPet = key:find("^p:") ~= nil
     local vp = (not isPet) and s.vendorDeals and ns.VendorPrice(r.itemKey.itemID) or nil
     if vp and r.min < vp then score = (vp - r.min) * math.min(r.qty, 100) end
-    local st = ns.PriceDB:GetStats(key)
+    -- equipo con sufijo: se compara con las piezas del último escaneo completo (su precio guardado mezcla variantes)
+    local variant = not isPet and ns.Gear:Variant(r.itemKey.itemID, r.itemKey.itemSuffix)
+    if variant and s.includeGear then
+      score = math.max(score, 2 * (ns.Gear:Worth(tostring(r.itemKey.itemID), variant, r.min, s) or 0))
+    end
+    local st = not variant and not (not isPet and ns.Gear:Mixed(r.itemKey.itemID)) and ns.PriceDB:GetStats(key)
     if st and st.mv and st.days >= s.minDays then
       local resale = ns.PriceDB.Resale(st) or st.mv
       -- hasta el 92% del mercado: también sirve para el plan de inversión (estrategias seguras)
@@ -1264,7 +1418,7 @@ function Scanner:QuickCandidates()
     if w and w.maxPrice and r.min <= w.maxPrice then score = math.max(score, 1e12) end
     local c = craft and craft[key]
     if c and r.min <= c.limit then score = math.max(score, (c.be - r.min) * math.min(r.qty, 50)) end
-    if score > 0 then cands[#cands + 1] = { key = key, r = r, score = score } end
+    if score > 0 then cands[#cands + 1] = { key = key, r = r, score = score, variant = variant or nil } end
   end
   table.sort(cands, function(x, y) return x.score > y.score end)
   for i = #cands, QUICK_CANDIDATES + 1, -1 do cands[i] = nil end
@@ -1276,11 +1430,12 @@ function Scanner:QuickCandidates()
   local found, done, checkedKeys = {}, 0, {}
   local token = self.scanToken
   for _, cnd in ipairs(cands) do
-    local key, r = cnd.key, cnd.r
+    local key, r, variant = cnd.key, cnd.r, cnd.variant
+    if variant then key = tostring(r.itemKey.itemID) end -- la clave con la que el escaneo completo guarda su precio
     self:Search(r.itemKey, function(results, _, _, err)
       if not Scanner.quickScanning or Scanner.scanToken ~= token then return end
       done = done + 1
-      if not err then checkedKeys[key] = true end
+      if not err then checkedKeys[DealID({ key = key, variant = variant and variant.sfx })] = true end
       if results and #results > 0 then
         local k = r.itemKey
         local agg = { itemID = k.itemID, list = {},
@@ -1289,20 +1444,17 @@ function Scanner:QuickCandidates()
           ilvl = key:match("@(%d+)$") and tonumber(key:match("@(%d+)$")) or nil }
         for _, x in ipairs(results) do
           local qn = x.qty - (x.ownQty or 0)
-          if qn > 0 then agg.list[#agg.list + 1] = { p = x.unit, q = qn, o = x.owner } end
+          if qn > 0 then
+            local l = { p = x.unit, q = qn, o = x.owner }
+            agg.list[#agg.list + 1] = l
+            if variant then ns.Gear:Add(agg, x.link or ns.Gear.Link(k.itemID, variant.sfx), l) end
+          end
         end
         local okO, opp = pcall(Scanner.BuildOpp, Scanner, key, agg, craft, cut)
         if okO and opp and q.opps then q.opps[#q.opps + 1] = opp end
-        local ok, deal = pcall(Scanner.EvaluateListings, Scanner, key, agg, watch[key], s, craft)
-        deal = ok and deal or nil
-        local okv, vdeal = pcall(Scanner.EvaluateVendor, Scanner, key, agg, s)
-        vdeal = okv and s.vendorDeals and vdeal or nil
-        if vdeal and (not deal or (deal.source ~= "vigilancia" and vdeal.profit >= (deal.realProfit or deal.profit or 0) * 0.8)) then
-          deal = vdeal
-        end
-        if deal then
+        local ok, list = pcall(Scanner.FindDeals, Scanner, key, agg, watch[key], s, craft)
+        for _, deal in ipairs(ok and list or {}) do
           deal.itemKey, deal.quick = k, true
-          if not deal.vendor and not deal.species then deal.vendorFloor = ns.VendorPrice(deal.itemID) end
           found[#found + 1] = deal
         end
       end
@@ -1319,10 +1471,10 @@ function Scanner:QuickFinish(found, checked, checkedKeys)
   -- juntar con la lista actual (los nuevos sustituyen a los del mismo objeto)
   local byKey = {}
   for key in pairs(checkedKeys or {}) do byKey[key] = true end
-  for _, d in ipairs(found) do byKey[d.key] = true end
+  for _, d in ipairs(found) do byKey[DealID(d)] = true end
   local merged = {}
   for _, d in ipairs(found) do merged[#merged + 1] = d end
-  for _, d in ipairs(self.deals) do if not byKey[d.key] then merged[#merged + 1] = d end end
+  for _, d in ipairs(self.deals) do if not byKey[DealID(d)] then merged[#merged + 1] = d end end
   table.sort(merged, function(x, y) return (x.realProfit or x.profit or 0) > (y.realProfit or y.profit or 0) end)
   self.deals = merged
   self:SaveDeals(nil, { t = time(), items = read, checked = checked, found = #found })

@@ -23,12 +23,15 @@ function Seller:ScanBags()
         if ok then
           local key, species, suffix, ilvl = ns.KeyFor(info.itemID, info.hyperlink)
           if not ns.db.ignoreSell[key] then
-            local it = byKey[key]
+            -- cada variante de una pieza ("del oso", "del águila"...) se vende por separado, aunque su precio se guarde junto
+            local variant = ns.Gear.On() and ns.Gear.Suffix(info.hyperlink)
+            local id = variant and key .. "/" .. variant or key
+            local it = byKey[id]
             if not it then
-              local old = self.byKey and self.byKey[key]
+              local old = self.byKey and self.byKey[id]
               local cs = C_AuctionHouse.GetItemCommodityStatus(loc)
               it = {
-                key = key, itemID = info.itemID, species = species, suffix = suffix, ilvl = ilvl, link = info.hyperlink,
+                id = id, key = key, itemID = info.itemID, species = species, suffix = suffix, ilvl = ilvl, link = info.hyperlink,
                 name = ns.LinkName(info.hyperlink),
                 qty = 0, locs = {},
                 commodity = cs == Enum.ItemCommodityStatus.Commodity,
@@ -43,7 +46,7 @@ function Seller:ScanBags()
                 lastCostT = old and old.lastCostT, hold = old and old.hold, margin = old and old.margin,
                 vendorPrice = old and old.vendorPrice, vendorBetter = old and old.vendorBetter,
               }
-              byKey[key] = it
+              byKey[id] = it
               order[#order + 1] = it
             end
             it.qty = it.qty + (info.stackCount or 1)
@@ -150,16 +153,24 @@ end
 Seller.UpdateCut = UpdateCut
 Seller.SimSales = SimSales
 
+-- Equipo con sufijo ("del oso"): su precio guardado mezcla todas las variantes. Vale lo que se pide hoy por piezas de su
+-- nivel y sus estadísticas (Gear.lua). nil si no es el caso o no hay con qué compararla
+local function VariantRef(it)
+  return ns.Gear.Suffix(it.link) and ns.Gear:Reference(it.itemID, it.link) or nil
+end
+
 -- competitors: lista ordenada {unit, qty} SIN tus subastas
 function Seller:OptimalPrice(it, competitors, st)
   local s = ns.settings
+  local variantRef = VariantRef(it)
+  if variantRef then st = nil end -- nada de lo guardado (precio, ventas, trampas) es de esta variante
   local mv = st and st.mv
   local compList = {}
   for _, c in ipairs(competitors) do compList[#compList + 1] = { p = c.unit, q = c.qty, o = c.owner } end
   -- Bajada TRAMPA (Trap.lua): alguien ha puesto unas pocas unidades muy baratas para que los que igualan con
   -- Auctionator le sigan y luego comprarlo todo. Su tramo barato no cuenta para nada: ni para la referencia, ni
   -- para rebajarle, ni (si es trampa clara) como unidades por delante de las tuyas, porque se las va a llevar él.
-  local trap = ns.Trap and ns.Trap:ForSell(it.key, compList, st)
+  local trap = not variantRef and ns.Trap and ns.Trap:ForSell(it.key, compList, st) or nil
   local trapTop = trap and trap.top or -1
   local trapAhead = trap and trap.level ~= "trampa" -- sospecha: por si acaso sí compiten
   if trap and not it.trapSeen then
@@ -170,6 +181,8 @@ function Seller:OptimalPrice(it, competitors, st)
   local refList = trap and ns.Trap.Clean(compList, trap) or compList
   -- Referencia PRUDENTE: precio real de venta medido, tendencia y nivel de hoy (no solo lo que se pide)
   local ref = mv and ns.PriceDB.Resale(st, ns.PriceDB.LevelReference(refList)) or nil
+  local byStats = variantRef or not ref and ns.Gear:Reference(it.itemID, it.link) or nil
+  ref = byStats or ref
   if not ref and #refList > 0 then ref = ns.PriceDB.RobustReference(refList) end
   if not ref then return nil, { status = L["|cffff7d6esin datos: fija precio|r"] } end
   -- Si HOY todo el mercado está muy por encima de lo normal (con oferta real, no un anuncio suelto), no
@@ -290,7 +303,7 @@ function Seller:OptimalPrice(it, competitors, st)
 
   local info = { demand = demand, demandSrc = demandSrc, horizon = horizon, floor = floor, ref = ref,
     totalComp = totalComp, highMarket = highMarket, cap = cap, durs = durs, auto = not fixed, updateH = T,
-    trap = trap }
+    trap = trap, byStats = byStats ~= nil or nil }
   -- primer competidor de verdad (por encima del tramo trampa)
   local firstReal
   for _, c in ipairs(competitors) do if c.unit > trapTop then firstReal = c break end end
@@ -345,7 +358,8 @@ function Seller:ComputePrice(it)
     it.price, it.info = self:OptimalPrice(it, it.comp or {}, st)
     it.status = it.info.status
   else
-    it.price = st and st.mv and ns.RoundPrice(st.mv) or nil
+    local ref = VariantRef(it) or st and st.mv
+    it.price = ref and ns.RoundPrice(ref) or nil
     it.info = nil
     it.status = L["sin analizar"]
   end
@@ -401,7 +415,7 @@ function Seller:SetManualPrice(it, price)
     -- Aviso de cero de más o de menos (en tus datos: un objeto a 20 veces su precio de mercado que nunca
     -- se vendió y perdió el depósito). Solo avisa: el precio es el que pones.
     local st = ns.PriceDB:GetStats(it.key)
-    local mv = st and st.mv
+    local mv = VariantRef(it) or st and st.mv
     local vp = ns.VendorPrice(it.itemID)
     local warn
     if vp and vp > 0 and ns.NetSale(clean, it.single) < vp then
@@ -443,7 +457,7 @@ function Seller:Analyze(only)
       name = it.name, itemKey = itemKey }, function(results, _, _, err)
       done = done + 1
       -- si las bolsas se han releído mientras tanto, el objeto es una tabla nueva
-      it = Seller.byKey and Seller.byKey[it.key] or it
+      it = Seller.byKey and Seller.byKey[it.id or it.key] or it
       if err then
         -- sin respuesta no es "sin competencia": no se toca el precio ni se publica con "siguiente"
         it.analyzed = false
@@ -531,7 +545,8 @@ end
 function Seller:Post(it)
   -- El juego pidió confirmar la publicación anterior: este clic la confirma (o la descarta si es otro objeto)
   if self.pending then
-    if not it or self.pending.it.key == it.key then return self:ConfirmPending() end
+    local was = self.pending.it
+    if not it or (was.id or was.key) == (it.id or it.key) then return self:ConfirmPending() end
     self:DropPending(L["has elegido otro objeto"])
   end
   if not it or not it.price then ns.Print(L["Ese objeto no tiene precio."]) return false end
@@ -888,8 +903,9 @@ ns.On("OWNED_AUCTIONS_UPDATED", function()
       end
       -- Suelo: por debajo no merece la pena seguir a nadie (son "regalos" que se llevan los revendedores)
       local key = g.recs[1].key
-      local st = ns.PriceDB:GetStats(key)
-      local floor = st and st.mv and (ns.PriceDB.Resale(st) * ns.settings.sellFloorPct) or 0
+      local variantRef = VariantRef(g.recs[1])
+      local st = not variantRef and ns.PriceDB:GetStats(key) or nil
+      local floor = (variantRef or st and st.mv and ns.PriceDB.Resale(st) or 0) * ns.settings.sellFloorPct
       local cost = ns.Ledger:CostBasis(key)
       if cost and not ns.settings.sellBelowCost then floor = math.max(floor, cost / (1 - ns.Cut())) end
       -- Bajada trampa: su tramo barato no "supera" a nadie (si cancelas para seguirla, le regalas tu mercancía)
@@ -898,7 +914,7 @@ ns.On("OWNED_AUCTIONS_UPDATED", function()
         local oq = r.qty - (r.ownQty or 0)
         if oq > 0 then tlist[#tlist + 1] = { p = r.unit, q = oq, o = r.owner } end
       end
-      local trap = ns.Trap and ns.Trap:ForSell(key, tlist, st)
+      local trap = not variantRef and ns.Trap and ns.Trap:ForSell(key, tlist, st) or nil
       local trapTop = trap and trap.top or -1
       local lowest, dumped
       for _, r in ipairs(results or {}) do

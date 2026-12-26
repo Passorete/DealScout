@@ -294,6 +294,7 @@ function Log:Report()
       bt and bt.n > 0 and string.format(L["%d uds en %d %s"], math.max(1, math.floor(bt.n + 0.5)), bt.items,
         bt.items == 1 and L["ocasión"] or L["ocasiones"]) or L["ninguna"])
     if ns.Trap then pcall(ns.Trap.Report, ns.Trap, add) end
+    if ns.Gear then pcall(ns.Gear.Report, ns.Gear, add) end
     local cal = ns.Ledger and ns.Ledger.Calibration and ns.Ledger:Calibration()
     if cal and cal.n > 0 then
       local parts, lims = {}, ns.Ledger.CAL_BANDS
@@ -356,6 +357,15 @@ function Log:Report()
     end
   else
     add(L["Sin escaneos completos guardados todavía."])
+  end
+
+  local cut = S and S.LastScan and S:LastScan()
+  cut = cut and cut.cut or {}
+  add("")
+  add(L["--- Quitados por el filtro de chollos: %d ---"], #cut)
+  for i = 1, math.min(15, #cut) do
+    local c = cut[i]
+    add("  %s | %s | %s | %s", tostring(c.name or c.itemID), tostring(c.key), G(c.best), Clean(c.why))
   end
 
   add("")

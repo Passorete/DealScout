@@ -22,6 +22,7 @@ Telemetry.lua
 Style.lua
 PriceDB.lua
 Trap.lua
+Gear.lua
 Scanner.lua
 Buyer.lua
 Seller.lua
