@@ -104,7 +104,7 @@ function Scanner:ProcessFullScan()
   local num = C_AuctionHouse.GetNumReplicateItems() or 0
   if num == 0 then return self:Abort(L["el servidor devolvió 0 subastas"]) end
   local me = UnitName("player")
-  local data = {}
+  local data, extra = {}, {}
   local watch = ns.db.watchlist
   local s = ns.settings
   local gearCache = {}
@@ -136,9 +136,14 @@ function Scanner:ProcessFullScan()
 
   -- Una subasta (si algo raro falla, se salta esa y se sigue)
   local function ReadOne(i)
-    local name, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, _, _, itemID =
+    local name, _, count, _, _, _, _, minBid, _, buyout, bidAmount, _, _, owner, _, _, itemID =
       C_AuctionHouse.GetReplicateItemInfo(i)
-    if not (itemID and buyout and buyout > 0 and count and count > 0 and owner ~= me) then return end
+    if not (itemID and count and count > 0) then return end
+    -- Las tuyas y las que solo admiten puja no dicen a cuánto se puede comprar o vender: se apuntan aparte (página
+    -- Mercado) y no cuentan para el precio normal, los chollos ni las ventas
+    local mine, fixed = owner == me, buyout and buyout > 0
+    local bid = math.max(tonumber(bidAmount) or 0, tonumber(minBid) or 0)
+    if not fixed and bid <= 0 then return end
     local link
     -- Mascotas y equipo (sufijos aleatorios "del oso"...) necesitan el enlace
     if itemID == PET_CAGE or gearCache[itemID] ~= false then
@@ -147,6 +152,18 @@ function Scanner:ProcessFullScan()
     end
     if itemID == PET_CAGE and not link then return end
     local key, species, suffix, ilvl = ns.KeyFor(itemID, link)
+    if mine or not fixed then
+      local x = extra[key]
+      if not x then
+        x = { nm = (suffix and ns.LinkName(link)) or ns.CleanName(name) }
+        extra[key] = x
+      end
+      local k = mine and "m" or "b"
+      local p = math.floor((fixed and buyout or bid) / count)
+      x[k .. "n"], x[k .. "q"] = (x[k .. "n"] or 0) + 1, (x[k .. "q"] or 0) + count
+      x[k .. "p"] = math.min(x[k .. "p"] or p, p)
+      return
+    end
     local agg = data[key]
     if not agg then
       agg = { list = {}, itemID = itemID, species = species, suffix = suffix, ilvl = ilvl,
@@ -272,6 +289,7 @@ function Scanner:ProcessFullScan()
     ns.PriceDB:StoreScan(data, function(k)
       Activity("guardando", 0.88 + 0.12 * k / math.max(1, distinct), string.format(L["Guardando precios: %d / %d"], k, distinct))
     end)
+    ns.PriceDB:StoreExtra(extra)
     -- compartir los precios de este escaneo con otros jugadores (Sync.lua; se manda poco a poco)
     if ns.Sync then pcall(ns.Sync.OnFullScan, ns.Sync, data) end
 

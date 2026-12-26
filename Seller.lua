@@ -797,7 +797,16 @@ ns.On("OWNED_AUCTIONS_UPDATED", function()
     if lp and a and a.itemKey and a.itemKey.itemID == lp.itemID and type(a.timeLeftSeconds) == "number" then
       lpSecs = math.max(lpSecs or 0, a.timeLeftSeconds)
     end
-    if a and a.status == Enum.AuctionStatus.Active and a.buyoutAmount then
+    local active = a and a.status == Enum.AuctionStatus.Active
+    if active and (a.buyoutAmount or 0) <= 0 then
+      -- solo con puja (puesta desde la ventana de Blizzard): se enseña, pero no hay precio de compra que comparar
+      local bid = type(a.bidAmount) == "number" and a.bidAmount > 0 and a.bidAmount or nil
+      owned[#owned + 1] = {
+        auctionID = a.auctionID, itemKey = a.itemKey, link = a.itemLink, qty = a.quantity, itemID = a.itemKey.itemID,
+        key = (a.itemLink and ns.KeyFromLink(a.itemLink)) or tostring(a.itemKey.itemID),
+        status = L["solo con puja, sin precio de compra"] .. (bid and (": " .. ns.Money(bid)) or ""),
+      }
+    elseif active then
       local q = math.max(1, a.quantity or 1)
       local isCommodity
       if C_AuctionHouse.GetItemKeyInfo then

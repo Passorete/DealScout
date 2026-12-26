@@ -1064,3 +1064,7 @@ E["/dealscout market [nombre] - buscar en el mercado sin ir a la casa de subasta
 -- v1.2.1: "Mis subastas" se revisan con cada escaneo completo
 E["Tus subastas revisadas: %d activas, %d superadas."] = "Your auctions checked: %d active, %d undercut."
 E["Te han rebajado en %d de tus subastas: míralas en 'Mis subastas'."] = "You were undercut in %d of your auctions: see them in 'My auctions'."
+E["Solo con puja: %d uds en %d subastas, desde %s /u"] = "Bid only: %d units in %d auctions, from %s each"
+E["Tuyas: %d uds en %d subastas, desde %s /u"] = "Yours: %d units in %d auctions, from %s each"
+E["puja"] = "bid"
+E["solo con puja, sin precio de compra"] = "bid only, no buyout"
