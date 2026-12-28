@@ -522,8 +522,10 @@ function Compute(rec, today, src)
     end
     -- mínimo y cantidad: solo de tus escaneos (lo compartido no los trae)
     if src ~= "shared" and (d.m or d.bm) and (not ownDay or day > ownDay) then
-      ownDay, lastQty = day, d.q or d.bq
-      lastMin = (d.m and d.bm) and math.min(d.m, d.bm) or d.m or d.bm
+      ownDay = day
+      -- con los dos escaneos el mismo día manda el último: el más barato de antes puede estar ya vendido
+      local quick = d.bm and (not d.m or (rec.bs and rec.bs.t or 0) > (rec.s and rec.s.t or 0))
+      if quick then lastMin, lastQty = d.bm, d.bq else lastMin, lastQty = d.m, d.q end
     end
     if src ~= "own" and (d.xm or d.xq) and not dv and (not shDay or day > shDay) then shDay, shMin, shQty = day, d.xm, d.xq end
   end

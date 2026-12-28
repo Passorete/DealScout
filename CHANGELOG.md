@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.2 (2026-12-28)
+
+- **/dealscout watch** with an item number: the number was also read as your maximum price in gold, so almost any auction
+  of that item looked like a deal. Now `/ds watch 2589 12s` watches item 2589 up to 12 silver. If you added items by
+  number before, check their maximum price in Watchlist.
+- **Fixed cap per purchase**: a cap below 50 silver is now respected when looking for deals.
+- **Lowest price**: with a full and a quick scan on the same day, the latest one counts. Before, the lower of the two was
+  shown even if that auction was already gone; it also affected crafting costs.
+
 ## 1.2.1 (2026-12-26)
 
 - **My auctions** are now checked by themselves after every full scan, so you see which ones were undercut without pressing
