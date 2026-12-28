@@ -35,7 +35,8 @@ El mismo addon funciona en Forever y en retail. Adaptaciones para Forever:
 - **Cada facción tiene su casa de subastas** y **la neutral** (Gadgetzan, Bahía del Botín, Vista Eterna)
   es otra distinta con **15% de comisión**: DealScout guarda precios separados para cada una y calcula
   beneficios con la comisión correcta. Se detecta por la zona; si falla: `/dealscout neutral on|off|auto`.
-- **Sufijos aleatorios** ("del oso", "del águila"...): cada variante tiene su propio precio.
+- **Sufijos aleatorios** ("del oso", "del águila"...): cada variante se valora por su nivel y sus estadísticas (ver
+  "Filtro de chollos").
 - **Profesiones clásicas (1-300)**: si el cliente no tiene la API moderna de recetas, DealScout lee la
   ventana de oficio clásica (también **Fundición**: abre "Fundición" desde Minería una vez).
 - El límite de 1 escaneo completo cada 15 min es por cuenta.
@@ -58,6 +59,29 @@ Para no recomendarte compras que luego te hacen perder oro:
 - **Compra protegida**: si al confirmar el total sube más de un 2%, cancela y vuelve a buscar.
 - **Mis subastas**: un "regalo" bajo el suelo ya no cuenta como "superada" (no pierdes el depósito).
 - En retail, el equipo se separa por nivel de objeto (no te compra la versión de nivel bajo).
+
+## Filtro de chollos: el equipo, por nivel y estadísticas
+El historial de una pieza junta los precios de todas sus variantes, así que la que nadie quiere siempre parecía barata.
+Ahora, en Forever, cada arma y cada armadura (y cada variante con sufijo) se compara con lo que hay a la venta:
+- **Piezas parecidas**: mismo hueco y tipo, hasta 8 niveles de diferencia y estadísticas que sirven a los mismos jugadores
+  (cuerpo a cuerpo, cazadores, lanzadores de hechizos o tanques).
+- **Si hay otra igual o mejor más barata, no es un chollo**: nadie compraría la tuya.
+- **Estadísticas que casi nadie quiere** (fuerza con espíritu, por ejemplo): fuera.
+- El **beneficio** cuenta con la probabilidad de que no se venda y con los depósitos que se pierden mientras tanto.
+- Al comprar una variante solo se compra esa, nunca otra del mismo objeto.
+- Si el juego no enseña las estadísticas de una pieza verde, no se recomienda.
+- El **escaneo rápido** no ve estadísticas: compara las piezas con sufijo con las del último escaneo completo, así que haz
+  uno al entrar.
+
+En **Ajustes > Filtro de chollos** se cambian el nivel mínimo (15), la calidad mínima (verde) y si se quitan los objetos sin
+salida: grises, de misión, llaves y consumibles de nivel bajo sin ventas medidas. Lo mismo vale para Invertir y para los
+materiales de fabricar. En Chollos, el botón **Quitados por el filtro** enseña qué se ha quitado y por qué.
+
+Las piezas azules y moradas de estadísticas fijas siguen con su propio historial. Las verdes también, pero sin pasar del precio
+de la igual o mejor más barata.
+
+Antes de buscar chollos, el escaneo completo carga los datos de los objetos que el juego aún no tiene. La primera vez puede
+tardar hasta 20 segundos más.
 
 ## Interfaz
 Azul noche con un acento celeste y todas las páginas en el menú de la izquierda, a un clic:
@@ -190,8 +214,8 @@ contestan como mucho 2 jugadores, por susurro de addon, con su último escaneo y
 
 ## Límites (reglas de Blizzard)
 Toda compra, publicación o cancelación necesita **un clic tuyo por operación**: la API lo exige y
-automatizarlo sería un bot (baneable). El equipo (armas/armaduras) se agrupa por objeto, no por nivel
-de objeto, así que revisa el nivel antes de comprarlo; puedes excluirlo en Ajustes.
+automatizarlo sería un bot (baneable). En Forever el historial guardado de una pieza de equipo junta todas sus variantes;
+los chollos y la venta las valoran por separado. Puedes excluir el equipo en Ajustes.
 En recetas con calidades (rango 1-3) se valora el producto base; la multifabricación y la
 inventiva no se cuentan (el beneficio real suele ser algo mayor). Mira cuánto producto se vende
 antes de comprar materiales en masa: el beneficio supone que vendes todo a precio de mercado.

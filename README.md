@@ -41,6 +41,11 @@ DealScout is in English, and in Spanish if your game client is Spanish (esES or 
 - **Real sale price and sales per day** are measured from what disappears between scans, not from asking prices.
 - **Price wall**: resale is calculated below the cheapest listing that is left after you buy, not at market value.
 - **Only what sells**: it never buys more than the market absorbs in the days you choose in Settings.
+- **Gear by level and stats** (WoW Forever): each piece, and each random variant ("of the Bear"), is compared with the pieces
+  of its level that suit the same players. If an equal or better one costs less, it is not a deal. Its profit counts the chance
+  that it doesn't sell and the deposits lost meanwhile.
+- **Deal filter**: no gear below level 15 or below green quality, no gray or quest items and no low-level consumables without
+  measured sales. Change it in Settings > Deal filter; the button in Deals lists what was removed and why.
 - **Learns from you**: items you lost gold on, or that didn't sell in 10 days, are no longer recommended. It also
   tracks how its past deals did and asks for a bigger discount on deal types that fail.
 - **Trap undercuts**: it spots a few very cheap units placed so that Auctionator users match them before the
@@ -65,7 +70,7 @@ DealScout is in English, and in Spanish if your game client is Spanish (esES or 
   little weight, and other players' sales only count when 2 of them agree. Turn it off in Settings > Price sharing
   or with `/dealscout share off`.
 - **WoW Forever**: separate prices for each faction Auction House and the neutral one (15% cut), random-suffix
-  variants priced separately, and classic profession windows (including Smelting).
+  variants valued by their own level and stats, and classic profession windows (including Smelting).
 - **Export**: JSON export in game, and `tools/dealscout_export.py` turns the SavedVariables file into JSON or SQLite.
 
 ## Commands
@@ -92,8 +97,8 @@ or item names.
 
 ## Limits (Blizzard rules)
 Every purchase, posting and cancellation needs **one click of yours**: the game requires it and automating it
-would be botting. Gear is grouped by item, so check the item level before buying it (you can exclude gear in
-Settings). For recipes with quality ranks the base product is valued; multicraft and resourcefulness are not counted.
+would be botting. In WoW Forever the saved price history of a piece of gear mixes all its random variants; deals and
+selling value each one apart (you can exclude gear in Settings). For recipes with quality ranks the base product is valued; multicraft and resourcefulness are not counted.
 
 ## Formerly Choyos
 Before its first public release this addon was called **Choyos** (up to version 1.18). To keep your data, copy
