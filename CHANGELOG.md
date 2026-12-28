@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.0 (2026-12-26)
+## 1.3.0 (2026-12-28)
 
 - **Gear is compared by level and stats** (WoW Forever). Every weapon and armor piece, and every random variant ("of the
   Bear", "of the Eagle"...), is compared with the pieces of its level that suit the same players. If an equal or better one
@@ -15,6 +15,15 @@
 - The quick scan can't see stats, so it checks random variants against the last full scan of the session.
 - **Invest** and craft deals follow the same filter: no more materials for things nobody buys.
 - Your saved price history does not change.
+
+## 1.2.2 (2026-12-28)
+
+- **/dealscout watch** with an item number: the number was also read as your maximum price in gold, so almost any auction
+  of that item looked like a deal. Now `/ds watch 2589 12s` watches item 2589 up to 12 silver. If you added items by
+  number before, check their maximum price in Watchlist.
+- **Fixed cap per purchase**: a cap below 50 silver is now respected when looking for deals.
+- **Lowest price**: with a full and a quick scan on the same day, the latest one counts. Before, the lower of the two was
+  shown even if that auction was already gone; it also affected crafting costs.
 
 ## 1.2.1 (2026-12-26)
 

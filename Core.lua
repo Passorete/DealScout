@@ -377,8 +377,8 @@ end
 function ns.DealBudget()
   local b = ns.Liquid() * (ns.settings.maxShare or 0.25)
   local cap = ns.settings.maxBuyPrice or 0
-  if cap > 0 then b = math.min(b, cap) end
-  return math.max(b, 5000)
+  b = math.max(b, 5000)
+  return cap > 0 and math.min(b, cap) or b -- tu tope manda siempre, también por debajo de 50 plata
 end
 
 ------------------------------------------------------------------------
@@ -949,8 +949,10 @@ SlashCmdList.DEALSCOUT = function(msg)
   elseif cmd == "watch" then
     -- /dealscout watch [enlace] 12g
     local link = rest:match("|H.-|h.-|h")
-    local priceText = link and rest:gsub("|c.-|H.-|h.-|h|r", "") or rest
-    ns.Scanner:AddWatch(link or rest, ns.ParseMoney(priceText))
+    local item, priceText = link, nil
+    if link then priceText = rest:gsub("|c.-|H.-|h.-|h|r", "")
+    else item, priceText = rest:match("^(%d+)%s*(.-)$") end -- por número: el ID no es el precio
+    ns.Scanner:AddWatch(item or rest, ns.ParseMoney(priceText))
   elseif cmd == "neutral" then
     -- Forzar el tipo de casa de subastas si la detección automática falla
     if rest == "on" then ns.forceNeutral = true elseif rest == "off" then ns.forceNeutral = false else ns.forceNeutral = nil end
